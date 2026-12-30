@@ -1,0 +1,15 @@
+{
+  "name": "bloodrhymes",
+  "version": "0.3.0",
+  "private": true,
+  "scripts": {
+    "build": "pwsh -NoProfile -File apps/desktop/build.ps1",
+    "start": "npm run build && build\\studio\\BloodRhymes.exe",
+    "build:cli": "node cli/build.mjs",
+    "test:cli": "node cli/test.mjs",
+    "build:preview": "node build.mjs",
+    "web": "node serve-web.mjs",
+    "mcp": "node mcp/server.mjs",
+    "build:web": "node --check apps/web/signal.js && node --check apps/web/engine.js && node --check serve-web.mjs && node --check mcp/server.mjs && npm run build:cli"
+  }
+}

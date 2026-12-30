@@ -1,0 +1,111 @@
+namespace bloodrhymes.phonetics
+
+test "alternate rows, invalid lines, overrides and stress" {
+    let db = load(";;; comment\nREAD R IY1 D\nread(2) R EH1 D\nbad XX1\n")
+    assert db.invalid == [4]
+    assert db.words.len() == 1
+    let variants = lookup(db, "Read")
+    assert variants.len() == 2
+    assert variants[0].stress == "1"
+    assert variants[1].stress == "1"
+    assert variants[0].tail != variants[1].tail
+
+    let custom = load_full("akobo AA0 K OW1 B OW0\necho EH1 K OW0\n", "", "echo EH1 K OW1\n")
+    assert lookup(custom, "echo")[0].tail == "OW1"
+    assert custom.overrides.contains("echo")
+}
+
+test "index invariants, phrases and near ranking" {
+    let db = load("night N AY1 T\nlight L AY1 T\nfight F AY1 T\ntime T AY1 M\nday D EY1\n")
+    for k in db.words.keys_view() {
+        assert normalize(normalize(k)) == normalize(k)
+        for r in lookup(db, k) {
+            let count: u64 = 0
+            for p in r.phones.split(" ") {
+                if p.ends_with("0") || p.ends_with("1") || p.ends_with("2") { count = count + 1 }
+            }
+            assert count == r.stress.len()
+        }
+    }
+    let phrase = compose(db, "DAY night")
+    assert phrase[0].stress == "11"
+    let hits = matches(db, phrase, false, 10)
+    assert hits[0].entry.word == "fight"
+    assert hits[0].kind == "exact"
+    assert !hits[0].why.is_empty()
+    for hit in hits { assert hit.entry.tail == phrase[0].tail }
+    let near = matches(db, lookup(db, "light"), true, 10)
+    assert near[0].entry.word == "time"
+    assert near[0].distance == 1
+    assert near[0].kind == "slant"
+    assert analyze(db, "night!\nlight")[1].group == 1
+    assert compose(db, "day missing").is_empty()
+}
+
+test "v0.3 relationships, compound phrases, word map and rich line analysis" {
+    let dict = "echo EH1 K OW0\nmeadow M EH1 D OW0\nlet L EH1 T\ngo G OW1\nlove L AH1 V\nmove M UW1 V\ntime T AY1 M\nmind M AY1 N D\nblank B L AE1 NG K\nthink TH IH1 NG K\nbay B EY1\nday D EY1\n"
+    let lex = "echo.n.1\techo\tnoun\treflected sound wave\treverberation\tsilence\techoing\tsound\techo chamber\necho_chamber.i.1\techo chamber\tidiom\tan enclosed resonant space\t\t\t\t\t\n"
+    let db = load_full(dict, lex, "")
+
+    // Compound 2-word rhyme: echo -> let go
+    let comp = explore_rhymes(db, parse_query_envelope("anchor=echo\tmode=compound\tphrases=1"))
+    assert !comp.is_empty()
+    assert comp[0].entry.word == "let go"
+    assert comp[0].kind == "compound"
+
+    // Multi-syllable rhyme: echo -> meadow
+    let mult = explore_rhymes(db, parse_query_envelope("anchor=echo\tmode=multi"))
+    assert !mult.is_empty()
+    assert mult[0].entry.word == "meadow"
+
+    // Visual / eye rhyme: love -> move (-ove spelling, AH1 V vs UW1 V sound)
+    let vis = explore_rhymes(db, parse_query_envelope("anchor=love\tmode=visual"))
+    assert !vis.is_empty()
+    assert vis[0].entry.word == "move"
+    assert vis[0].kind == "visual"
+
+    // Consonance: blank -> think (shared NG K coda)
+    let cons = explore_rhymes(db, parse_query_envelope("anchor=blank\tmode=consonant"))
+    assert !cons.is_empty()
+    assert cons[0].entry.word == "think"
+
+    // WordPacket: definitions, idioms, and 1-hop word map edges
+    let .Some(pkt) = word_packet(db, "echo", "", 16) else { assert false; return }
+    assert pkt.senses.len() == 1
+    assert pkt.idioms.len() == 1
+    assert !pkt.edges.is_empty()
+
+    assert spelling_tail("Ọmọ") == ""
+    assert analyze(db, "Ọmọ 🎤 français\r\nnight\r\nlight").len() == 3
+
+    // Rich verse analysis: internal rhymes, bar/breath markers, repetition, and density
+    let lines = analyze(db, "[VERSE 1]\nday / across the bay |\nbay until the day |")
+    assert lines[0].end_relation == "section"
+    assert lines[1].family == "A"
+    assert lines[1].bars == 1
+    assert lines[1].breaths == 1
+    assert lines[1].internal_count == 1
+    assert lines[2].family == "A"
+    assert lines[2].repeats >= 1
+    assert lines[2].density > 0
+}
+
+test "typed pronunciation and lexical contract" {
+    let vowel = Phone { code: "AY", stress: .Some(.Primary) }
+    let a = Pronunciation { term: "eye", phones: [vowel.clone()], source_id: "test" }
+    let b = Pronunciation { term: "my", phones: [Phone { code: "M", stress: .None }, vowel.clone()], source_id: "test" }
+    let s1 = Sense { id: "eye.n.1", term: "eye", part_of_speech: "noun", definition: "organ of sight", source_id: "test" }
+    let s2 = Sense { id: "optic.n.1", term: "optic", part_of_speech: "noun", definition: "the eye", source_id: "test" }
+    let e1 = WordMapEdge { from_sense: "eye.n.1", to_sense: "optic.n.1", relation: .Synonym, source_id: "test" }
+    let db = Lexicon { pronunciations: [a.clone(), b.clone()], senses: [s1, s2], edges: [e1] }
+    assert syllable_count(b.clone()) is .Ok(1)
+    let .Ok(pattern) = stress_pattern(b) else { assert false; return }
+    let q = RhymeQuery { text: "eye", mode: .Exact, limit: 2, min_syllables: .None, max_syllables: .None, max_distance: .None, stress_filter: .Some(move pattern) }
+    let .Ok(groups) = rhyme_groups(db.clone(), q) else { assert false; return }
+    assert groups[0].matches[0].pronunciation.term == "my"
+    let .Ok(defs) = dictionary_lookup(db.clone(), "EYE") else { assert false; return }
+    assert defs.len() == 1
+    let .Ok(edges) = word_map_edges(db, "eye.n.1", 5) else { assert false; return }
+    assert edges.len() == 1
+    assert edges[0].relation == .Synonym
+}

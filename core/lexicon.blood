@@ -1,0 +1,289 @@
+namespace bloodrhymes.phonetics
+
+@derive(std.Json)
+struct Count {
+    entry: Reading,
+    syllables: u64,
+}
+
+@derive(std.Json)
+struct SenseItem {
+    id: str,
+    term: str,
+    pos: str,
+    definition: str,
+    synonyms: Vec<str>,
+    antonyms: Vec<str>,
+    family: Vec<str>,
+    related: Vec<str>,
+    idioms: Vec<str>,
+    source: str,
+}
+
+@derive(std.Json)
+struct MapNode {
+    term: str,
+    relation: str,
+    sense_id: str,
+    syllables: u64,
+    detail: str,
+}
+
+@derive(std.Json)
+struct WordPacket {
+    term: str,
+    active_sense: str,
+    pronunciations: Vec<Count>,
+    senses: Vec<SenseItem>,
+    idioms: Vec<SenseItem>,
+    edges: Vec<MapNode>,
+    coverage: str,
+}
+
+struct LexiconDb {
+    by_term: Map<str, Vec<SenseItem>>,
+    by_id: Map<str, SenseItem>,
+    count: u64,
+}
+
+fn split_csv(raw: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if raw.trim().is_empty() { return out }
+    for item in raw.split(",") {
+        let clean = normalize(item)
+        if !clean.is_empty() { out.push(clean) }
+    }
+    out
+}
+
+fn load_lexicon(source: str) -> LexiconDb {
+    let lex = LexiconDb {
+        by_term: Map.new<str, Vec<SenseItem>>(),
+        by_id: Map.new<str, SenseItem>(),
+        count: 0,
+    }
+    if source.trim().is_empty() { return lex }
+    for row in source.lines() {
+        let trimmed = row.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let cols = row.split("\t")
+        if cols.len() < 4 { continue }
+        let id = cols[0].trim().clone()
+        let term = normalize(cols[1])
+        let pos = cols[2].trim().clone()
+        let definition = cols[3].trim().clone()
+        if id.is_empty() || term.is_empty() || definition.is_empty() { continue }
+        let synonyms = if cols.len() > 4 { split_csv(cols[4]) } else { [] }
+        let antonyms = if cols.len() > 5 { split_csv(cols[5]) } else { [] }
+        let family = if cols.len() > 6 { split_csv(cols[6]) } else { [] }
+        let related = if cols.len() > 7 { split_csv(cols[7]) } else { [] }
+        let idioms = if cols.len() > 8 { split_csv(cols[8]) } else { [] }
+        let sense = SenseItem {
+            id: id.clone(),
+            term: term.clone(),
+            pos,
+            definition,
+            synonyms,
+            antonyms,
+            family,
+            related,
+            idioms,
+            source: "wordnet-3.1",
+        }
+        lex.by_id.insert(id, sense.clone())
+        let group = lex.by_term.remove(term).unwrap_or([])
+        group.push(sense)
+        lex.by_term.insert(move term, move group)
+        lex.count = lex.count + 1
+    }
+    lex
+}
+
+fn lookup_senses(lex: LexiconDb, term: str) -> Vec<SenseItem> {
+    lex.by_term.lookup(normalize(term)).unwrap_or([])
+}
+
+// Semantic neighborhood for meaning-guided rhyme ranking
+fn semantic_neighbors(lex: LexiconDb, cue: str) -> Set<str> {
+    let out = Set.new<str>()
+    let key = normalize(cue)
+    if key.is_empty() { return out }
+    let _ = out.insert(key.clone())
+    for tok in key.split(" ") {
+        if tok.len() >= 3 { let _ = out.insert(tok.clone()) }
+    }
+    let senses = lookup_senses(lex, key)
+    for s in senses {
+        for w in s.synonyms { let _ = out.insert(w.clone()) }
+        for w in s.family { let _ = out.insert(w.clone()) }
+        for w in s.related { let _ = out.insert(w.clone()) }
+        for w in s.idioms { let _ = out.insert(w.clone()) }
+        for raw_tok in normalize(s.definition).split(" ") {
+            let clean = raw_tok.replace(",", "").replace(".", "").replace(";", "").replace("(", "").replace(")", "")
+            if clean.len() >= 4 { let _ = out.insert(clean) }
+        }
+    }
+    // Expand 1 extra hop over direct synonyms for richer thematic matching
+    let hop = Vec.new<str>()
+    for s in senses {
+        for w in s.synonyms { hop.push(w.clone()) }
+        for w in s.related { hop.push(w.clone()) }
+    }
+    for h in hop {
+        for hs in lookup_senses(lex, h) {
+            for w in hs.synonyms { let _ = out.insert(w.clone()) }
+            for w in hs.related { let _ = out.insert(w.clone()) }
+        }
+    }
+    out
+}
+
+fn term_syllables(db: Index, term: str) -> u64 {
+    let composed = compose(db, term)
+    if !composed.is_empty() { return composed[0].stress.len() }
+    0
+}
+
+fn push_edge(mut edges: Vec<MapNode>, mut seen: Set<str>, self_term: str, term: str, relation: str, sense_id: str, syllables: u64, detail: str, limit: u64) {
+    let clean = normalize(term)
+    if clean.is_empty() || clean == self_term || edges.len() >= limit || seen.contains(clean) {
+        return
+    }
+    let _ = seen.insert(clean.clone())
+    edges.push(MapNode {
+        term: clean,
+        relation: relation.clone(),
+        sense_id: sense_id.clone(),
+        syllables,
+        detail: detail.clone(),
+    })
+}
+
+fn word_packet(db: Index, raw_term: str, sense_filter: str, limit: u64) -> Option<WordPacket> {
+    let term = normalize(raw_term)
+    if term.is_empty() { return .None }
+    let readings = compose(db, term)
+    let senses = lookup_senses(db.lex, term)
+    if readings.is_empty() && senses.is_empty() { return .None }
+
+    let pronunciations = Vec.new<Count>()
+    for r in readings {
+        pronunciations.push(Count { entry: r.clone(), syllables: r.stress.len() })
+    }
+
+    let active_sense = ""
+    let chosen_senses = Vec.new<SenseItem>()
+    if !sense_filter.is_empty() {
+        for s in senses {
+            if s.id == sense_filter {
+                active_sense = s.id.clone()
+                chosen_senses.push(s.clone())
+            }
+        }
+    }
+    if chosen_senses.is_empty() && !senses.is_empty() {
+        active_sense = senses[0].id.clone()
+        for s in senses { chosen_senses.push(s.clone()) }
+    }
+
+    // Collect distinct idiom SenseItems linked from any sense of term
+    let idioms = Vec.new<SenseItem>()
+    let seen_idioms = Set.new<str>()
+    for s in senses {
+        for idm in s.idioms {
+            if seen_idioms.contains(idm) { continue }
+            let _ = seen_idioms.insert(idm.clone())
+            let idm_senses = lookup_senses(db.lex, idm)
+            if !idm_senses.is_empty() {
+                idioms.push(idm_senses[0].clone())
+            } else {
+                idioms.push(SenseItem {
+                    id: "${idm.replace(" ", "_")}.i.1",
+                    term: idm.clone(),
+                    pos: "idiom",
+                    definition: "Multiword expression containing '${term}'",
+                    synonyms: [],
+                    antonyms: [],
+                    family: [],
+                    related: [],
+                    idioms: [],
+                    source: "wordnet-3.1",
+                })
+            }
+        }
+    }
+
+    let cap = if limit == 0 { 20 } else { limit }
+    let edges = Vec.new<MapNode>()
+    let seen = Set.new<str>()
+    let phon_budget = if cap >= 12 { cap / 2 } else { cap }
+
+    // 1. Phonetic spokes (Exact, Multi/Compound, Slant — preferring real lexicon words over proper surnames)
+    if !readings.is_empty() {
+        let exact_hits = explore_rhymes(db, parse_query_envelope("anchor=$term\tmode=exact\tlimit=8"))
+        let per_ring: u64 = if phon_budget >= 9 { 3 } else { 2 }
+        let added_exact: u64 = 0
+        for h in exact_hits {
+            if added_exact >= per_ring { break }
+            push_edge(mut edges, mut seen, term, h.entry.word.clone(), "exact", active_sense.clone(), h.syllables, h.why.clone(), cap)
+            added_exact = added_exact + 1
+        }
+        let compound_hits = compound_matches(db, readings.clone(), 3)
+        for h in compound_hits {
+            push_edge(mut edges, mut seen, term, h.entry.word.clone(), "compound", active_sense.clone(), h.syllables, h.why.clone(), cap)
+        }
+        let multi_hits = explore_rhymes(db, parse_query_envelope("anchor=$term\tmode=multi\tphrases=0\tlimit=6"))
+        let added_multi: u64 = 0
+        for h in multi_hits {
+            if added_multi >= 2 { break }
+            push_edge(mut edges, mut seen, term, h.entry.word.clone(), "multi", active_sense.clone(), h.syllables, h.why.clone(), cap)
+            added_multi = added_multi + 1
+        }
+        let slant_hits = explore_rhymes(db, parse_query_envelope("anchor=$term\tmode=slant\tlimit=8"))
+        let added_slant: u64 = 0
+        for h in slant_hits {
+            if added_slant >= per_ring { break }
+            push_edge(mut edges, mut seen, term, h.entry.word.clone(), "slant", active_sense.clone(), h.syllables, h.why.clone(), cap)
+            added_slant = added_slant + 1
+        }
+    }
+
+    // 2. Semantic spokes from chosen sense(s): Synonym, Antonym, WordFamily, Idiom, Related
+    for s in chosen_senses {
+        for w in s.synonyms {
+            let syl = term_syllables(db, w)
+            push_edge(mut edges, mut seen, term, w.clone(), "synonym", s.id.clone(), syl, "Synonym (${s.pos}) · ${s.definition}", cap)
+        }
+        for w in s.antonyms {
+            let syl = term_syllables(db, w)
+            push_edge(mut edges, mut seen, term, w.clone(), "antonym", s.id.clone(), syl, "Antonym (${s.pos}) · contrasts with ${term}", cap)
+        }
+        for w in s.family {
+            let syl = term_syllables(db, w)
+            push_edge(mut edges, mut seen, term, w.clone(), "family", s.id.clone(), syl, "Word family (${s.pos})", cap)
+        }
+        for w in s.idioms {
+            let syl = term_syllables(db, w)
+            push_edge(mut edges, mut seen, term, w.clone(), "idiom", s.id.clone(), syl, "Idiom / phrase", cap)
+        }
+        for w in s.related {
+            let syl = term_syllables(db, w)
+            push_edge(mut edges, mut seen, term, w.clone(), "related", s.id.clone(), syl, "Related imagery (${s.pos})", cap)
+        }
+    }
+
+    let coverage = if db.overrides.contains(term) { "override" }
+        else if !pronunciations.is_empty() && !senses.is_empty() { "full" }
+        else if !pronunciations.is_empty() { "phonetic_only" }
+        else { "lexical_only" }
+
+    .Some(WordPacket {
+        term,
+        active_sense,
+        pronunciations,
+        senses,
+        idioms,
+        edges,
+        coverage,
+    })
+}

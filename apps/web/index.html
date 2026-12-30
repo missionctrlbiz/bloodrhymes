@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>BloodRhymes — Lyric Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 256x256" />
+  <link rel="apple-touch-icon" href="/assets/brand/apple-touch-icon.png" />
+  <link rel="icon" sizes="any" type="image/svg+xml" href="../../assets/brand/favicon.svg" />
+  <link rel="stylesheet" href="./signal.css" />
+</head>
+<body>
+  <main></main>
+  <input id="upload" type="file" multiple accept="audio/*" hidden />
+  <audio id="audio"></audio>
+  <div id="msg" role="status" hidden></div>
+
+  <dialog id="newPart">
+    <form method="dialog">
+      <label for="partName">Section Name</label>
+      <input id="partName" maxlength="34" placeholder="e.g. Pre-Chorus" required />
+      <div class="between">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save" class="solid">Save Section</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="newSong">
+    <form method="dialog">
+      <label for="songName">Song Title</label>
+      <input id="songName" maxlength="48" placeholder="e.g. Midnight Bus" required />
+      <label for="songDest" class="dlgLabel">Location</label>
+      <select id="songDest"></select>
+      <div class="between">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save" class="solid">Create Song</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="newProject">
+    <form method="dialog">
+      <label for="projName">Album / EP Name</label>
+      <input id="projName" maxlength="48" placeholder="e.g. Rainy Season EP" required />
+      <label for="projKind" class="dlgLabel">Release Type</label>
+      <select id="projKind">
+        <option value="EP">EP</option>
+        <option value="Album">Album</option>
+        <option value="Mixtape">Mixtape</option>
+      </select>
+      <div class="between">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save" class="solid">Create Album / EP</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="./signal.js"></script>
+</body>
+</html>

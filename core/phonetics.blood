@@ -1,0 +1,245 @@
+namespace bloodrhymes.phonetics
+
+@derive(Eq) pub enum Stress { Unstressed, Primary, Secondary }
+
+pub struct Phone {
+    code: str,
+    // Vowels carry a stress mark. Consonants have no stress value.
+    stress: Option<Stress>,
+}
+
+pub struct Pronunciation {
+    term: str,
+    phones: Vec<Phone>,
+    source_id: str,
+}
+
+pub enum RhymeMode { Exact, Near, Assonance, Consonance, MultiSyllable, Phrase }
+
+pub struct RhymeQuery {
+    text: str,
+    mode: RhymeMode,
+    min_syllables: Option<u32>,
+    max_syllables: Option<u32>,
+    stress_filter: Option<Vec<Stress>>,
+    max_distance: Option<u32>,
+    limit: u32,
+}
+
+pub struct RhymeMatch {
+    pronunciation: Pronunciation,
+    distance: u32,
+    homophone: bool,
+}
+
+pub struct RhymeGroup {
+    tail: Vec<Phone>,
+    matches: Vec<RhymeMatch>,
+}
+
+pub struct Sense {
+    id: str,
+    term: str,
+    part_of_speech: str,
+    definition: str,
+    source_id: str,
+}
+
+@derive(Eq) pub enum Relation { Synonym, Antonym, Idiom, WordFamily, Related }
+
+pub struct WordMapEdge {
+    from_sense: str,
+    to_sense: str,
+    relation: Relation,
+    source_id: str,
+}
+
+pub struct Lexicon {
+    pronunciations: Vec<Pronunciation>,
+    senses: Vec<Sense>,
+    edges: Vec<WordMapEdge>,
+}
+
+pub enum LookupError { NotImplemented, CorpusUnavailable, EmptyQuery, UnknownTerm, InvalidQuery }
+
+pub fn phonetic_lookup(lexicon: Lexicon, term: str) -> Result<Vec<Pronunciation>, LookupError> {
+    let key = normalize(term)
+    if key.is_empty() { return .Err(LookupError.EmptyQuery) }
+    if lexicon.pronunciations.is_empty() { return .Err(LookupError.CorpusUnavailable) }
+    let found = Vec.new<Pronunciation>()
+    for p in lexicon.pronunciations {
+        if normalize(p.term) == key { found.push(p.clone()) }
+    }
+    if found.is_empty() { return .Err(LookupError.UnknownTerm) }
+    .Ok(move found)
+}
+
+fn stresses(p: Pronunciation) -> Vec<Stress> {
+    let pattern = Vec.new<Stress>()
+    for phoneme in p.phones {
+        if phoneme.stress is .Some(value) { pattern.push(value.clone()) }
+    }
+    pattern
+}
+
+pub fn syllable_count(p: Pronunciation) -> Result<u32, LookupError> {
+    .Ok(stresses(p).len().to_u32())
+}
+
+pub fn stress_pattern(p: Pronunciation) -> Result<Vec<Stress>, LookupError> {
+    .Ok(stresses(p))
+}
+
+fn signature(phones: Vec<Phone>) -> str {
+    let codes = Vec.new<str>()
+    for phoneme in phones {
+        let suffix = match phoneme.stress {
+            .Some(.Primary) => "1", .Some(.Secondary) => "2", .Some(.Unstressed) => "0", .None => ""
+        }
+        codes.push("${phoneme.code}$suffix")
+    }
+    std.text.join(codes, " ")
+}
+
+fn vowel_only_sig(phones: Vec<Phone>) -> str {
+    let codes = Vec.new<str>()
+    for phoneme in phones {
+        if phoneme.stress is .Some(_) { codes.push(phoneme.code.clone()) }
+    }
+    std.text.join(codes, " ")
+}
+
+fn consonant_only_sig(phones: Vec<Phone>) -> str {
+    let codes = Vec.new<str>()
+    for phoneme in phones {
+        if phoneme.stress is .None { codes.push(phoneme.code.clone()) }
+    }
+    std.text.join(codes, " ")
+}
+
+fn multi_tail_phones(p: Pronunciation) -> Vec<Phone> {
+    let v_pos = Vec.new<u64>()
+    for i in 0..p.phones.len() {
+        if p.phones[i].stress is .Some(_) { v_pos.push(i) }
+    }
+    if v_pos.len() < 2 { return [] }
+    let start = v_pos[v_pos.len() - 2]
+    p.phones.slice(start, p.phones.len())
+}
+
+fn ending(p: Pronunciation) -> Vec<Phone> {
+    let start = p.phones.len()
+    for i in 0..start {
+        if p.phones[i].stress is .Some(.Primary) | .Some(.Secondary) { start = i }
+    }
+    p.phones.slice(start, p.phones.len())
+}
+
+pub fn rhyme_groups(lexicon: Lexicon, query: RhymeQuery) -> Result<Vec<RhymeGroup>, LookupError> {
+    let low = query.min_syllables.clone().unwrap_or(0)
+    let high = query.max_syllables.clone().unwrap_or(std.u32.MAX)
+    if low > high || query.limit == 0 { return .Err(LookupError.InvalidQuery) }
+    let sources = match phonetic_lookup(lexicon, query.text) {
+        .Err(e) => return .Err(e.clone()),
+        .Ok(rows) => rows.clone()
+    }
+    let groups = Vec.new<RhymeGroup>()
+    for src in sources {
+        let tail = match query.mode {
+            .MultiSyllable => multi_tail_phones(src.clone()),
+            _ => ending(src.clone())
+        }
+        if tail.is_empty() { continue }
+        let key = signature(tail.clone())
+        let v_key = vowel_only_sig(tail.clone())
+        let c_key = consonant_only_sig(tail.clone())
+        let hits = Vec.new<RhymeMatch>()
+        for candidate in lexicon.pronunciations {
+            if normalize(candidate.term) == normalize(src.term) { continue }
+            let pattern = stresses(candidate.clone())
+            if pattern.len() < low.to_u64() || pattern.len() > high.to_u64() { continue }
+            if query.stress_filter is .Some(filter) { if pattern != filter { continue } }
+            let cand_span = match query.mode {
+                .MultiSyllable => multi_tail_phones(candidate.clone()),
+                _ => ending(candidate.clone())
+            }
+            if cand_span.is_empty() { continue }
+            let other = signature(cand_span.clone())
+            let matched = false
+            let dist: u32 = 0
+            match query.mode {
+                .Exact | .Phrase => {
+                    if key == other { matched = true; dist = 0 }
+                },
+                .Near => {
+                    if key != other {
+                        let d = distance(key.clone(), other).to_u32()
+                        if d <= query.max_distance.clone().unwrap_or(2) { matched = true; dist = d }
+                    }
+                },
+                .Assonance => {
+                    let ov = vowel_only_sig(cand_span)
+                    if !v_key.is_empty() && v_key == ov && key != other { matched = true; dist = 1 }
+                },
+                .Consonance => {
+                    let oc = consonant_only_sig(cand_span)
+                    if !c_key.is_empty() && c_key == oc && key != other { matched = true; dist = 1 }
+                },
+                .MultiSyllable => {
+                    let sk = vowel_only_sig(tail.clone())
+                    let ok = vowel_only_sig(cand_span)
+                    if key == other { matched = true; dist = 0 }
+                    else if !sk.is_empty() && sk == ok { matched = true; dist = 1 }
+                }
+            }
+            if matched {
+                hits.push(RhymeMatch {
+                    pronunciation: candidate.clone(),
+                    distance: dist,
+                    homophone: signature(src.phones.clone()) == signature(candidate.phones.clone()),
+                })
+            }
+        }
+        hits.sort_by({ a, b =>
+            if a.distance < b.distance { .Less } else if a.distance > b.distance { .Greater }
+            else if a.pronunciation.term < b.pronunciation.term { .Less }
+            else if a.pronunciation.term > b.pronunciation.term { .Greater } else { .Equal }
+        })
+        let n = query.limit.to_u64()
+        if hits.len() > n { hits = hits.slice(0, n) }
+        groups.push(RhymeGroup { tail, matches: move hits })
+    }
+    .Ok(move groups)
+}
+
+pub fn dictionary_lookup(lexicon: Lexicon, term: str) -> Result<Vec<Sense>, LookupError> {
+    let key = normalize(term)
+    if key.is_empty() { return .Err(LookupError.EmptyQuery) }
+    if lexicon.senses.is_empty() { return .Err(LookupError.CorpusUnavailable) }
+    let found = Vec.new<Sense>()
+    for s in lexicon.senses {
+        if normalize(s.term) == key { found.push(s.clone()) }
+    }
+    if found.is_empty() { return .Err(LookupError.UnknownTerm) }
+    .Ok(move found)
+}
+
+pub fn word_map_edges(lexicon: Lexicon, sense_id: str, limit: u32) -> Result<Vec<WordMapEdge>, LookupError> {
+    let key = sense_id.trim()
+    if key.is_empty() { return .Err(LookupError.EmptyQuery) }
+    if limit == 0 { return .Err(LookupError.InvalidQuery) }
+    if lexicon.senses.is_empty() { return .Err(LookupError.CorpusUnavailable) }
+    let exists = false
+    for s in lexicon.senses { if s.id == key { exists = true } }
+    if !exists { return .Err(LookupError.UnknownTerm) }
+    let out = Vec.new<WordMapEdge>()
+    let seen = Set.new<str>()
+    for e in lexicon.edges {
+        if e.from_sense != key || e.to_sense == key { continue }
+        if seen.contains(e.to_sense) { continue }
+        let _ = seen.insert(e.to_sense.clone())
+        out.push(e.clone())
+        if out.len() >= limit.to_u64() { break }
+    }
+    .Ok(move out)
+}

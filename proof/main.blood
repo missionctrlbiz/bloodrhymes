@@ -1,0 +1,57 @@
+namespace proof
+
+// Small pronunciation fixture. Each ID identifies one pronunciation, not a spelling.
+fn phones(id: i32) -> str {
+    match id {
+        0 => "L AY1 T",
+        1 => "N AY1 T",
+        2 => "T AY1 M",
+        3 => "R IY1 D",
+        4 => "R EH1 D",
+        5 => "S IY1 D",
+        6 => "B EH1 D",
+        7 => "AH0 L AY1 T",
+        _ => ""
+    }
+}
+
+fn tail(row: str) -> str {
+    let result = ""
+    for phone in row.split(" ") {
+        if phone.ends_with("1") || phone.ends_with("2") {
+            result = phone.clone()
+        } else if !result.is_empty() {
+            result.push(" ")
+            result.push(phone)
+        }
+    }
+    result
+}
+
+@export("rhymes")
+pub fn rhymes(a: i32, b: i32) -> i32 {
+    let key = tail(phones(a))
+    if a != b && !key.is_empty() && key == tail(phones(b)) { 1 } else { 0 }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for a in 0..8 {
+        for b in 0..8 {
+            let hit = rhymes(a.to_i32(), b.to_i32())
+            std.sys.Stdio.write_out("$hit")?
+        }
+    }
+}
+
+test "final stressed vowel and pronunciation variants" {
+    assert tail("K AA1 N T EH2 K S T") == "EH2 K S T"
+    assert tail("AH0") == ""
+    assert rhymes(0, 7) == 1
+    assert rhymes(0, 2) == 0
+    assert rhymes(3, 5) == 1
+    assert rhymes(4, 5) == 0
+    assert rhymes(4, 6) == 1
+    assert rhymes(0, 0) == 0
+    assert rhymes(-1, 99) == 0
+}
+

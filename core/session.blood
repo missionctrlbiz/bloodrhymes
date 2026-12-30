@@ -1,0 +1,48 @@
+namespace bloodrhymes.phonetics
+
+@export("open_index")
+pub fn open_index(data: [u8]) -> u64 {
+    let source = std.text.from_utf8_slice(data) catch { _ => return 0 }
+    let db = load_full(source, "", "")
+    if db.words.len() == 0 { return 0 }
+    match std.hot.try_box_new(move db) { .Ok(id) => id, .Err(_) => 0 }
+}
+
+@export("open_studio")
+pub fn open_studio(dict_data: [u8], lex_data: [u8], override_data: [u8]) -> u64 {
+    let dict_src = std.text.from_utf8_slice(dict_data) catch { _ => return 0 }
+    let lex_src = std.text.from_utf8_slice(lex_data) catch { _ => "" }
+    let ovr_src = std.text.from_utf8_slice(override_data) catch { _ => "" }
+    let db = load_full(dict_src, lex_src, ovr_src)
+    if db.words.len() == 0 { return 0 }
+    match std.hot.try_box_new(move db) { .Ok(id) => id, .Err(_) => 0 }
+}
+
+@export("replace_studio")
+pub fn replace_studio(old_handle: u64, dict_data: [u8], lex_data: [u8], override_data: [u8]) -> u64 {
+    if old_handle != 0 {
+        let _ = std.hot.try_box_drop<Index>(old_handle)
+    }
+    open_studio(dict_data, lex_data, override_data)
+}
+
+@export("lookup_index")
+pub fn lookup_index(handle: u64, input: [u8], mode: i32, mut output: [u8]) -> i32 {
+    let text = std.text.from_utf8_slice(input) catch { _ => return -1 }
+    let action = match mode {
+        2 => "syllables",
+        3 => "analyze",
+        4 => "map",
+        5 => "explore",
+        _ => "rhyme"
+    }
+    let .Some(result) = std.hot.try_with_box<Index, str>(handle, { db => reply(db, action, text, mode == 1, 36, true) }) else { return -2 }
+    if output.len() < result.len() { return -4 }
+    for i in 0..result.len() { output[i] = result.byte(i) }
+    result.len().to_i32()
+}
+
+@export("close_index")
+pub fn close_index(handle: u64) -> bool {
+    std.hot.try_box_drop<Index>(handle)
+}

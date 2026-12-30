@@ -1,0 +1,11 @@
+Package {
+    name: "studio"
+    version: "0.1.0"
+    entry: "studio.main"
+    grants: [
+
+    ]
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.doc", source: .Blood }, Dep { name: "ui.authority", source: .Blood }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }]
+}
+
+

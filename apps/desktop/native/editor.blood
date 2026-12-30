@@ -1,0 +1,15 @@
+namespace studio
+@derive(Copy, Eq) pub enum Msg { Idle }
+pub struct Pad { book: ui.SharedDocument, pane: ui.authority.Owner }
+fn draw(s: Pad, mut v: ui.View<Msg>) {
+    v.col("body", ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+        v.text("title", "BloodRhymes    /    Editor test · unsaved", ui.StyleId.none())
+        v.editor("lyrics","Lyrics",s.book,s.pane)
+    }
+}
+fn on(mut _s: Pad, move _msg: Msg, mut _cmds: ui.Cmds<Msg>) {}
+pub fn main() -> u8 {
+    let .Some(book) = ui.SharedDocument.new(ui.key("song"), "", ui.doc.HistoryLimit {}, 1) else { return 1 }
+    let .Some(pane) = book.mount(ui.key("lyrics"),1) else { return 1 }
+    provide { ui.WindowHost } { ui.app.run("BloodRhymes · Editor test", 840.0, 580.0, Pad { book: move book, pane },draw,on) }
+}

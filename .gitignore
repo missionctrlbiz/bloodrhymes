@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.bak*
+*.log
+node_modules/
+dist/
+build/
+!build/bloodrhymes.wasm
+*.zip
+*.exe
+*.dll
+TrialError.txt
+native-original.txt

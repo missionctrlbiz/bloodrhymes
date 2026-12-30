@@ -1,0 +1,20 @@
+{
+  "formatVersion": 2,
+  "source": "https://github.com/cmusphinx/cmudict",
+  "revision": "74790861f652b15e4ac49015a90074ad62a27690",
+  "attribution": "Carnegie Mellon University; Princeton University (WordNet 3.1)",
+  "license": "LICENSE",
+  "lexicon": {
+    "source": "https://wordnet.princeton.edu/",
+    "package": "wordnet-db@3.1.14",
+    "archiveSha256": "9b93831ae01771d02f360c1ebf3fe415ed2426a31f2201cb0943025c7403e79a",
+    "license": "WORDNET-LICENSE"
+  },
+  "sha256": {
+    "LICENSE": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a",
+    "WORDNET-LICENSE": "5d6a235d57cc076574f81156ff7211c5dff22914219994ffa29f6fd1c30feeb7",
+    "cmudict.dict": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
+    "cmudict.phones": "ffb588a5e55684723582c7256e1d2f9fadb130011392d9e59237c76e34c2cfd6",
+    "wordnet.tsv": "60edbff8032acdc460c6711ba455a144f5896a0f7ada9b8a2ac42519deb49c70"
+  }
+}

@@ -1,0 +1,808 @@
+namespace bloodrhymes.phonetics
+
+fn compose(db: Index, text: str) -> Vec<Reading> {
+    let parts = normalize(text).replace("\t", " ").split(" ")
+    let rows = Vec.new<Reading>()
+    for part in parts {
+        if part.is_empty() { continue }
+        let choices = lookup(db, part)
+        if choices.is_empty() { return [] }
+        if rows.is_empty() { rows = choices.clone(); continue }
+        let next = Vec.new<Reading>()
+        for left in rows {
+            for right in choices {
+                if next.len() >= 64 { break }
+                let combined = reading("${left.word} ${right.word}", "${left.phones} ${right.phones}")
+                if combined is .Some(value) { next.push(value.clone()) }
+            }
+        }
+        rows = move next
+    }
+    rows
+}
+
+fn distance(a: str, b: str) -> u64 {
+    let x = a.split(" ")
+    let y = b.split(" ")
+    let d = Vec.new<u64>()
+    for i in 0..=y.len() { d.push(i) }
+    for i in 0..x.len() {
+        let diag = d[0]
+        d[0] = i + 1
+        for j in 0..y.len() {
+            let cost: u64 = if x[i] == y[j] { 0 } else if i == 0 || j == 0 { 2 } else { 1 }
+            let best = diag + cost
+            diag = d[j + 1]
+            if diag + 1 < best { best = diag + 1 }
+            if d[j] + 1 < best { best = d[j] + 1 }
+            d[j + 1] = best
+        }
+    }
+    d[y.len()]
+}
+
+@derive(std.Json)
+struct Hit {
+    entry: Reading,
+    distance: u64,
+    homophone: bool,
+    kind: str,
+    syllables: u64,
+    matched: str,
+    why: str,
+    uncertainty: str,
+}
+
+fn make_hit(entry: Reading, dist: u64, homo: bool, kind: str, matched: str, why: str, uncertainty: str) -> Hit {
+    let syl = entry.stress.len()
+    Hit {
+        entry: entry.clone(),
+        distance: dist,
+        homophone: homo,
+        kind: kind.clone(),
+        syllables: syl,
+        matched: matched.clone(),
+        why: why.clone(),
+        uncertainty: uncertainty.clone(),
+    }
+}
+
+// Baseline deterministic exact & near matcher (preserves v0.1/v0.2 ordering and adds v0.3 explanation fields)
+fn matches(db: Index, sources: Vec<Reading>, near: bool, limit: u64) -> Vec<Hit> {
+    matches_with_max(db, sources, near, 2, limit)
+}
+
+fn matches_with_max(db: Index, sources: Vec<Reading>, near: bool, max_dist: u64, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    let seen = Set.new<str>()
+    let cap_dist = if near { if max_dist == 0 { 1 } else { max_dist } } else { 0 }
+    for score in 0..=cap_dist {
+        if near != (score > 0) { continue }
+        let batch = Map.new<str, Hit>()
+        for src in sources {
+            if src.tail.is_empty() { continue }
+            let keys = Vec.new<str>()
+            if near {
+                for key in db.tails.keys_view() {
+                    let exact = false
+                    for other in sources { if other.tail == key { exact = true } }
+                    if !exact && distance(src.tail, key) == score { keys.push(key.clone()) }
+                }
+            } else {
+                keys.push(src.tail.clone())
+            }
+            for key in keys {
+                if db.tails.get_view(key) is .Some(group) {
+                    for item in group {
+                        if item.word == src.word || seen.contains(item.word) { continue }
+                        let same = item.phones == src.phones
+                        if !batch.contains(item.word) || same {
+                            let kind = if near { "slant" } else { "exact" }
+                            let why = if same {
+                                "Homophone of '${src.word}' (${item.phones})"
+                            } else if near {
+                                "Slant tail (${item.tail} vs ${src.tail}, edit distance $score)"
+                            } else {
+                                "Exact stressed tail (${item.tail}) · ${item.stress.len()} syl"
+                            }
+                            let unc = if db.overrides.contains(item.word) || db.overrides.contains(src.word) {
+                                "Uses custom pronunciation override"
+                            } else {
+                                "US English lexical pronunciation (CMUdict)"
+                            }
+                            batch.insert(item.word.clone(), make_hit(item.clone(), score, same, kind, item.tail.clone(), why, unc))
+                        }
+                    }
+                }
+            }
+        }
+        let names = Vec.new<str>()
+        for name in batch.keys_view() { names.push(name.clone()) }
+        names.sort()
+        for name in names {
+            if hits.len() >= limit { return hits }
+            let _ = seen.insert(name.clone())
+            if batch.lookup(name) is .Some(hit) { hits.push(hit.clone()) }
+        }
+    }
+    hits
+}
+
+// Extract stress-stripped vowels of a phone string
+fn extract_vowels(phones: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for p in phones.split(" ") {
+        if !p.is_empty() && is_vowel_phone(p) { out.push(strip_stress_digit(p)) }
+    }
+    out
+}
+
+// Algorithmic 2-word compound phrase rhyme generator (e.g. echo -> let go, telemetry -> velvet key / open sea)
+fn compound_matches(db: Index, sources: Vec<Reading>, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    if limit == 0 || db.bridges.is_empty() { return hits }
+    let seen = Set.new<str>()
+    let best = Vec.new<(u64, str, Hit)>()
+    for src in sources {
+        let src_vowels = extract_vowels(src.phones.clone())
+        if src_vowels.len() < 2 { continue }
+        let lk = last_syllable_key(src.phones.clone())
+        if lk.is_empty() { continue }
+        let .Some(finals) = db.one_syl.get_view(lk) else { continue }
+        let prefix_len = src_vowels.len() - 1
+        let target_lead_len = if prefix_len >= 2 { 2 } else { 1 }
+        let target_v = src_vowels.slice(src_vowels.len() - 1 - target_lead_len, src_vowels.len() - 1)
+        for lead in db.bridges {
+            if lead.stress.len() != target_lead_len { continue }
+            let lv = extract_vowels(lead.phones.clone())
+            if lv.len() != target_lead_len { continue }
+            let v_cost: u64 = 0
+            for i in 0..target_lead_len {
+                if lv[i] == target_v[i] { v_cost = v_cost + 0 }
+                else if perform_fold(lv[i].clone()) == perform_fold(target_v[i].clone()) { v_cost = v_cost + 1 }
+                else { v_cost = v_cost + 3 }
+            }
+            if v_cost > 2 { continue }
+            for fin in finals {
+                if fin.word == lead.word { continue }
+                let phrase = "${lead.word} ${fin.word}"
+                if phrase == src.word || seen.contains(phrase) { continue }
+                let _ = seen.insert(phrase.clone())
+                let .Some(combined) = reading(phrase.clone(), "${lead.phones} ${fin.phones}") else { continue }
+                let matched = "${std.text.join(lv, "-")} + ${lk}"
+                let why = "Compound 2-word phrase matching ${combined.stress.len()}-syl cadence ($matched)"
+                let h = make_hit(combined, v_cost, false, "compound", matched, why, "Phrase cadence depends on word-boundary phrasing")
+                best.push((v_cost, phrase, h))
+            }
+        }
+    }
+    best.sort_by({ a, b =>
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater }
+        else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal }
+    })
+    for row in best {
+        if hits.len() >= limit { break }
+        hits.push(row.2.clone())
+    }
+    hits
+}
+
+fn multi_matches(db: Index, sources: Vec<Reading>, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    let seen = Set.new<str>()
+    let ranked = Vec.new<(u64, str, Hit)>()
+    for src in sources {
+        if src.stress.len() < 2 { continue }
+        let m2 = multi2_signature(src.phones.clone())
+        let m3 = multi_signature(src.phones.clone())
+        let v_sig = vowel_signature(src.tail.clone())
+        let cad = cadence_signature(src.stress.clone(), src.phones.clone())
+        let pool = Vec.new<Reading>()
+        if !m2.is_empty() {
+            if db.multi_tails.get_view(m2) is .Some(g) {
+                for r in g { pool.push(r.clone()) }
+            }
+        }
+        if !v_sig.is_empty() && v_sig.contains(" ") {
+            if db.vowel_tails.get_view(v_sig) is .Some(g) {
+                for r in g { pool.push(r.clone()) }
+            }
+        }
+        if !cad.is_empty() {
+            if db.cadence_tails.get_view(cad) is .Some(g) {
+                for r in g { pool.push(r.clone()) }
+            }
+        }
+        for item in pool {
+            if item.word == src.word || item.stress.len() < 2 || seen.contains(item.word) { continue }
+            let im2 = multi2_signature(item.phones.clone())
+            let im3 = multi_signature(item.phones.clone())
+            let exact_multi = !m3.is_empty() && im3 == m3
+            let exact_two = !m2.is_empty() && im2 == m2
+            let in_lex = db.lex.count > 0 && db.lex.by_term.contains(item.word)
+            let base_d: u64 = if exact_multi { 0 } else if exact_two { 1 } else { 2 }
+            let dist: u64 = if in_lex { base_d } else { base_d + 2 }
+            let matched = if exact_multi { m3.clone() } else if exact_two { m2.clone() } else if !cad.is_empty() { cad.clone() } else { v_sig.clone() }
+            let syl_note = if item.stress == src.stress { "matching stress ${item.stress}" } else { "stress ${item.stress}" }
+            let why = "Multisyllabic (${matched}) · ${item.stress.len()} syl, $syl_note"
+            let _ = seen.insert(item.word.clone())
+            ranked.push((dist, item.word.clone(), make_hit(item.clone(), base_d, false, "multi", matched, why, "US English lexical stress")))
+        }
+    }
+    ranked.sort_by({ a, b =>
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater }
+        else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal }
+    })
+    for row in ranked {
+        if hits.len() >= limit { break }
+        hits.push(row.2.clone())
+    }
+    hits
+}
+
+fn vowel_matches(db: Index, sources: Vec<Reading>, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    let seen = Set.new<str>()
+    let names_map = Map.new<str, Hit>()
+    for src in sources {
+        let vsig = vowel_signature(src.tail.clone())
+        if vsig.is_empty() { continue }
+        if db.vowel_tails.get_view(vsig) is .Some(group) {
+            for item in group {
+                if item.word == src.word || item.tail == src.tail || seen.contains(item.word) { continue }
+                let stress_ok = item.stress == src.stress
+                let note = if stress_ok { "stress matches (${item.stress})" } else { "stress differs (${item.stress} vs ${src.stress})" }
+                let d: u64 = if stress_ok { 1 } else { 2 }
+                if !names_map.contains(item.word) {
+                    names_map.insert(item.word.clone(), make_hit(item.clone(), d, false, "vowel", vsig.clone(), "Assonance: shared vowel nuclei ($vsig); $note", "Vowel match only; trailing consonants differ"))
+                }
+            }
+        }
+    }
+    let keys = Vec.new<str>()
+    for k in names_map.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for k in keys {
+        if hits.len() >= limit { break }
+        let _ = seen.insert(k.clone())
+        if names_map.lookup(k) is .Some(h) { hits.push(h) }
+    }
+    hits
+}
+
+fn consonant_matches(db: Index, sources: Vec<Reading>, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    let seen = Set.new<str>()
+    let names_map = Map.new<str, Hit>()
+    for src in sources {
+        let csig = coda_signature(src.tail.clone())
+        if csig.is_empty() { continue }
+        if db.coda_tails.get_view(csig) is .Some(group) {
+            for item in group {
+                if item.word == src.word || item.tail == src.tail || seen.contains(item.word) { continue }
+                if !names_map.contains(item.word) {
+                    names_map.insert(item.word.clone(), make_hit(item.clone(), 1, false, "consonant", csig.clone(), "Consonance: shared trailing consonants ($csig) with contrasting vowel", "Consonant frame match; vowel nuclei differ"))
+                }
+            }
+        }
+    }
+    let keys = Vec.new<str>()
+    for k in names_map.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for k in keys {
+        if hits.len() >= limit { break }
+        let _ = seen.insert(k.clone())
+        if names_map.lookup(k) is .Some(h) { hits.push(h) }
+    }
+    hits
+}
+
+fn visual_matches(db: Index, sources: Vec<Reading>, query_word: str, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    let esig = spelling_tail(query_word)
+    if esig.is_empty() { return hits }
+    let names_map = Map.new<str, Hit>()
+    if db.eye_tails.get_view(esig) is .Some(group) {
+        for item in group {
+            if item.word == normalize(query_word) { continue }
+            let sounds_same = false
+            for src in sources { if src.tail == item.tail { sounds_same = true } }
+            if sounds_same { continue }
+            let src_tail = if sources.is_empty() { "unknown" } else { sources[0].tail.clone() }
+            if !names_map.contains(item.word) {
+                names_map.insert(item.word.clone(), make_hit(item.clone(), 2, false, "visual", "-$esig", "Visual / eye rhyme (-$esig): shared spelling, distinct sound (${item.tail} vs $src_tail)", "Orthographic match only — does not rhyme aloud in standard US English"))
+            }
+        }
+    }
+    let keys = Vec.new<str>()
+    for k in names_map.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for k in keys {
+        if hits.len() >= limit { break }
+        if names_map.lookup(k) is .Some(h) { hits.push(h) }
+    }
+    hits
+}
+
+fn performed_matches(db: Index, sources: Vec<Reading>, limit: u64) -> Vec<Hit> {
+    let hits = Vec.new<Hit>()
+    let names_map = Map.new<str, Hit>()
+    for src in sources {
+        let pfold = perform_fold(src.tail.clone())
+        if pfold.is_empty() { continue }
+        if db.perf_tails.get_view(pfold) is .Some(group) {
+            for item in group {
+                if item.word == src.word || item.tail == src.tail { continue }
+                if !names_map.contains(item.word) {
+                    names_map.insert(item.word.clone(), make_hit(item.clone(), 1, false, "performed", pfold.clone(), "Performed rhyme: vocal delivery fold ($pfold) bridges ${item.tail} and ${src.tail}", "Delivery bend — depends on vocal cadence, accent or consonant softening"))
+                }
+            }
+        }
+    }
+    let keys = Vec.new<str>()
+    for k in names_map.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for k in keys {
+        if hits.len() >= limit { break }
+        if names_map.lookup(k) is .Some(h) { hits.push(h) }
+    }
+    hits
+}
+
+struct QueryOpts {
+    anchor: str,
+    mode: str,
+    strictness: u64,
+    min_syl: u64,
+    max_syl: u64,
+    target_syl: u64,
+    stress: str,
+    phrases: bool,
+    meaning: str,
+    prefix: str,
+    avoid: Set<str>,
+    vocab: Set<str>,
+    limit: u64,
+}
+
+fn default_opts(anchor: str, mode: str, limit: u64) -> QueryOpts {
+    QueryOpts {
+        anchor: anchor.clone(),
+        mode: mode.clone(),
+        strictness: 2,
+        min_syl: 0,
+        max_syl: 99,
+        target_syl: 0,
+        stress: "",
+        phrases: mode == "all" || mode == "fits" || mode == "compound",
+        meaning: "",
+        prefix: "",
+        avoid: Set.new<str>(),
+        vocab: Set.new<str>(),
+        limit: if limit == 0 { 24 } else { limit },
+    }
+}
+
+fn parse_query_envelope(raw: str) -> QueryOpts {
+    if !raw.contains("=") {
+        return default_opts(raw.trim().clone(), "all", 32)
+    }
+    let opts = default_opts("", "all", 32)
+    for part in raw.split("\t") {
+        let eq = part.find("=") catch { _ => continue }
+        let k = part[0..eq].trim()
+        let v = part[eq+1..part.len()].trim()
+        if k == "anchor" { opts.anchor = v.clone() }
+        else if k == "rel" || k == "mode" { if !v.is_empty() { opts.mode = normalize(v) } }
+        else if k == "strictness" { opts.strictness = std.num.parse_u64(v) catch { _ => 2 } }
+        else if k == "min_syl" { opts.min_syl = std.num.parse_u64(v) catch { _ => 0 } }
+        else if k == "max_syl" { opts.max_syl = std.num.parse_u64(v) catch { _ => 99 } }
+        else if k == "target_syl" { opts.target_syl = std.num.parse_u64(v) catch { _ => 0 } }
+        else if k == "stress" { opts.stress = v.clone() }
+        else if k == "phrases" { opts.phrases = v == "1" || v == "true" }
+        else if k == "meaning" { opts.meaning = normalize(v) }
+        else if k == "prefix" { opts.prefix = normalize(v) }
+        else if k == "limit" { opts.limit = std.num.parse_u64(v) catch { _ => 32 } }
+        else if k == "avoid" {
+            for w in split_csv(v) { let _ = opts.avoid.insert(w.clone()) }
+        } else if k == "vocab" {
+            for w in split_csv(v) { let _ = opts.vocab.insert(w.clone()) }
+        }
+    }
+    opts
+}
+
+fn explore_rhymes(db: Index, opts: QueryOpts) -> Vec<Hit> {
+    let sources = compose(db, opts.anchor)
+    if sources.is_empty() && opts.mode != "visual" { return [] }
+    let pool_cap = if opts.limit * 4 > 80 { opts.limit * 4 } else { 80 }
+    let candidates = Vec.new<Hit>()
+    let m = opts.mode.clone()
+
+    if m == "exact" {
+        candidates = matches_with_max(db, sources, false, 0, pool_cap)
+    } else if m == "near" || m == "slant" {
+        candidates = matches_with_max(db, sources, true, opts.strictness, pool_cap)
+    } else if m == "multi" {
+        for h in multi_matches(db, sources.clone(), pool_cap) { candidates.push(h.clone()) }
+        if opts.phrases {
+            for h in compound_matches(db, sources, 16) { candidates.push(h.clone()) }
+        }
+    } else if m == "compound" || m == "phrase" {
+        candidates = compound_matches(db, sources, pool_cap)
+    } else if m == "vowel" || m == "assonance" {
+        candidates = vowel_matches(db, sources, pool_cap)
+    } else if m == "consonant" || m == "consonance" {
+        candidates = consonant_matches(db, sources, pool_cap)
+    } else if m == "visual" || m == "eye" {
+        candidates = visual_matches(db, sources, opts.anchor, pool_cap)
+    } else if m == "performed" {
+        candidates = performed_matches(db, sources, pool_cap)
+    } else {
+        // "all" or "fits": blend exact, multisyllabic, compound phrases, performed bends, and slant rhymes
+        let wide_cap: u64 = if !opts.meaning.is_empty() || !opts.prefix.is_empty() || opts.vocab.len() > 0 { 4000 } else { 120 }
+        for h in matches_with_max(db, sources.clone(), false, 0, wide_cap) { candidates.push(h.clone()) }
+        for h in multi_matches(db, sources.clone(), wide_cap) { candidates.push(h.clone()) }
+        if opts.phrases {
+            for h in compound_matches(db, sources.clone(), 24) { candidates.push(h.clone()) }
+        }
+        for h in performed_matches(db, sources.clone(), wide_cap) { candidates.push(h.clone()) }
+        for h in matches_with_max(db, sources.clone(), true, opts.strictness, wide_cap) { candidates.push(h.clone()) }
+        if m == "all" {
+            for h in visual_matches(db, sources, opts.anchor, 16) { candidates.push(h.clone()) }
+        }
+    }
+
+    let sem = if opts.meaning.is_empty() { Set.new<str>() } else { semantic_neighbors(db.lex, opts.meaning.clone()) }
+    let seen = Set.new<str>()
+    let anchor_syl: u64 = if sources.is_empty() { 0 } else { sources[0].stress.len() }
+    // Score lower = higher rank so sorting ascending is trivial and unsigned
+    let scored = Vec.new<(u64, str, Hit)>()
+    let max_d = if opts.strictness == 0 { 2 } else { opts.strictness }
+
+    for raw_hit in candidates {
+        let h = raw_hit.clone()
+        let w = h.entry.word.clone()
+        if seen.contains(w) { continue }
+        if h.syllables < opts.min_syl || h.syllables > opts.max_syl { continue }
+        if h.kind == "slant" && h.distance > max_d { continue }
+        if !opts.stress.is_empty() && h.entry.stress != opts.stress && !h.entry.stress.ends_with(opts.stress) { continue }
+        if opts.avoid.contains(w) { continue }
+
+        let _ = seen.insert(w.clone())
+        let rank: u64 = 500
+        if h.kind == "exact" { rank = rank - 110 }
+        else if h.kind == "multi" { rank = rank - 105 }
+        else if h.kind == "compound" { rank = rank - 90 }
+        else if h.kind == "performed" { rank = rank - 75 }
+        else if h.kind == "slant" { rank = rank - (65 - h.distance * 10) }
+        else if h.kind == "vowel" || h.kind == "consonant" { rank = rank - 45 }
+        else { rank = rank - 25 }
+
+        let reasons = Vec.new<str>()
+        reasons.push(h.why.clone())
+
+        if !opts.prefix.is_empty() {
+            if w.starts_with(opts.prefix) {
+                rank = rank - 180
+                reasons.push("matches typed prefix '${opts.prefix}'")
+            } else if m == "exact" || m == "slant" {
+                // Keep non-prefix items much lower when prefix is active
+                rank = rank + 90
+            }
+        }
+        if db.lex.count > 0 && db.lex.by_term.contains(w) {
+            rank = rank - 35
+        }
+        if opts.vocab.contains(w) {
+            rank = rank - 120
+            reasons.push("in your song pad")
+        }
+        if !opts.meaning.is_empty() {
+            if sem.contains(w) {
+                rank = rank - 130
+                reasons.push("fits meaning '${opts.meaning}'")
+            } else {
+                rank = rank + 60
+            }
+        }
+        if opts.target_syl > 0 {
+            if h.syllables == opts.target_syl {
+                rank = rank - 95
+                reasons.push("exact ${opts.target_syl}-syl beat fit")
+            } else if h.syllables < opts.target_syl {
+                let rem = opts.target_syl - h.syllables
+                rank = rank - 40 + rem * 6
+                reasons.push("leaves $rem syl in bar")
+            } else {
+                let over = h.syllables - opts.target_syl
+                if m == "fits" && over > 1 { continue }
+                rank = rank + over * 35
+            }
+        } else if anchor_syl > 0 {
+            let diff = if h.syllables >= anchor_syl { h.syllables - anchor_syl } else { anchor_syl - h.syllables }
+            rank = rank + diff * 14
+        }
+
+        h.why = std.text.join(reasons, " · ")
+        scored.push((rank, w, h))
+    }
+
+    scored.sort_by({ a, b =>
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater }
+        else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal }
+    })
+
+    let out = Vec.new<Hit>()
+    for row in scored {
+        if out.len() >= opts.limit { break }
+        out.push(row.2.clone())
+    }
+    out
+}
+
+@derive(std.Json)
+struct Span {
+    word: str,
+    clean: str,
+    position: str,
+    family: str,
+    group: u64,
+    relation: str,
+    phones: str,
+    stress: str,
+    tail: str,
+    spelling: str,
+    syllables: u64,
+    repeats: u64,
+    multi: u64,
+}
+
+@derive(std.Json)
+struct Line {
+    line: u64,
+    syllables: u64,
+    stress: str,
+    group: u64,
+    family: str,
+    end_relation: str,
+    bars: u64,
+    breaths: u64,
+    density: u64,
+    repeats: u64,
+    internal_count: u64,
+    why: str,
+    unknown: Vec<str>,
+    spans: Vec<Span>,
+}
+
+fn family_letter(group: u64) -> str {
+    if group == 0 { return "" }
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if group <= 26 {
+        let idx = group - 1
+        return alphabet[idx..idx+1].clone()
+    }
+    "$group"
+}
+
+fn is_trivial_repeat(w: str) -> bool {
+    if w.len() < 3 { return true }
+    " the and for with that this from into onto till are was were you your our his her its not but can will just all out ".contains(" $w ")
+}
+
+fn count_char(s: str, needle: str) -> u64 {
+    let parts = s.split(needle)
+    if parts.len() <= 1 { 0 } else { parts.len() - 1 }
+}
+
+struct EndAnchor {
+    group: u64,
+    word: str,
+    tail: str,
+    m2: str,
+    perf: str,
+    eye: str,
+}
+
+fn analyze(db: Index, text: str) -> Vec<Line> {
+    // Pass 1: tokenize lines, count word repetitions, assign end-rhyme families (exact -> multi -> performed -> slant -> visual)
+    let word_counts = Map.new<str, u64>()
+    let tail_counts = Map.new<str, u64>()
+    let exact_groups = Map.new<str, u64>()
+    let anchors = Vec.new<EndAnchor>()
+    let next_group: u64 = 1
+    let draft_lines = Vec.new<Line>()
+
+    for raw in text.lines() {
+        let number = draft_lines.len() + 1
+        let trimmed = raw.trim()
+        let bars = count_char(raw, "|")
+        let breaths = count_char(raw, "/")
+        if trimmed.starts_with("[") && trimmed.ends_with("]") && trimmed.len() >= 3 {
+            draft_lines.push(Line {
+                line: number, syllables: 0, stress: "", group: 0, family: "",
+                end_relation: "section", bars: 0, breaths: 0, density: 0,
+                repeats: 0, internal_count: 0, why: "Section header", unknown: [], spans: []
+            })
+            continue
+        }
+
+        let clean = raw.replace("\t", " ")
+        for mark in [",", ".", "!", "?", ":", ";", "—", "\"", "(", ")", "|", "/"] {
+            clean = clean.replace(mark, " ")
+        }
+
+        let spans = Vec.new<Span>()
+        let unknown = Vec.new<str>()
+        let line_stress = ""
+
+        for raw_tok in clean.split(" ") {
+            let disp = raw_tok.trim()
+            if disp.is_empty() { continue }
+            let key = normalize(disp)
+            if key.is_empty() { continue }
+            if !is_trivial_repeat(key) {
+                let prev_c = word_counts.lookup(key).unwrap_or(0)
+                word_counts.insert(key.clone(), prev_c + 1)
+            }
+            let choices = lookup(db, key)
+            if choices.is_empty() {
+                unknown.push(key.clone())
+                spans.push(Span {
+                    word: disp.clone(), clean: key, position: "word", family: "", group: 0,
+                    relation: "unknown", phones: "", stress: "", tail: "",
+                    spelling: spelling_tail(disp), syllables: 0, repeats: 0, multi: 0
+                })
+            } else {
+                let r = choices[0].clone()
+                line_stress.push(r.stress.clone())
+                if !r.tail.is_empty() {
+                    let tc = tail_counts.lookup(r.tail).unwrap_or(0)
+                    tail_counts.insert(r.tail.clone(), tc + 1)
+                }
+                spans.push(Span {
+                    word: disp.clone(), clean: key, position: "word", family: "", group: 0,
+                    relation: "", phones: r.phones, stress: r.stress.clone(), tail: r.tail,
+                    spelling: spelling_tail(disp), syllables: r.stress.len(), repeats: 0, multi: 0
+                })
+            }
+        }
+
+        let group: u64 = 0
+        let end_rel = ""
+        let end_why = ""
+        if !spans.is_empty() {
+            let last_idx = spans.len() - 1
+            let last = spans[last_idx].clone()
+            last.position = "end"
+            if !last.tail.is_empty() {
+                let m2 = multi2_signature(last.phones.clone())
+                let perf = perform_fold(last.tail.clone())
+                let eye = last.spelling.clone()
+                if exact_groups.lookup(last.tail) is .Some(g) {
+                    group = g
+                    // Check if also multisyllabic with an anchor in group g
+                    let is_multi = false
+                    for a in anchors {
+                        if a.group == g && !m2.is_empty() && a.m2 == m2 && a.word != last.clean { is_multi = true }
+                    }
+                    end_rel = if is_multi { "multi" } else { "exact" }
+                    if is_multi { last.multi = 2 }
+                    end_why = if is_multi { "Multisyllabic family ${family_letter(g)} ($m2)" } else { "Exact family ${family_letter(g)} (${last.tail})" }
+                } else {
+                    // Check multisyllabic, performed, slant (dist 1), or visual match against prior line endings
+                    for a in anchors {
+                        if group != 0 { break }
+                        if !m2.is_empty() && a.m2 == m2 {
+                            group = a.group; end_rel = "multi"; last.multi = 2
+                            end_why = "Multisyllabic family ${family_letter(group)} ($m2)"
+                        } else if !perf.is_empty() && a.perf == perf {
+                            group = a.group; end_rel = "performed"
+                            end_why = "Performed bend with '${a.word}' ($perf)"
+                        } else if distance(a.tail.clone(), last.tail.clone()) == 1 {
+                            group = a.group; end_rel = "slant"
+                            end_why = "Slant match with '${a.word}' (${last.tail} ~ ${a.tail})"
+                        } else if !eye.is_empty() && a.eye == eye {
+                            group = a.group; end_rel = "visual"
+                            end_why = "Visual/eye match with '${a.word}' (-$eye)"
+                        }
+                    }
+                    if group == 0 {
+                        group = next_group
+                        next_group = next_group + 1
+                        end_rel = "seed"
+                        end_why = "Opens family ${family_letter(group)} (${last.tail})"
+                    }
+                    exact_groups.insert(last.tail.clone(), group)
+                }
+                anchors.push(EndAnchor { group, word: last.clean.clone(), tail: last.tail.clone(), m2, perf, eye })
+                last.group = group
+                last.family = family_letter(group)
+                last.relation = end_rel.clone()
+            }
+            spans[last_idx] = last
+        }
+
+        draft_lines.push(Line {
+            line: number,
+            syllables: line_stress.len(),
+            stress: line_stress,
+            group,
+            family: family_letter(group),
+            end_relation: end_rel,
+            bars,
+            breaths,
+            density: 0,
+            repeats: 0,
+            internal_count: 0,
+            why: end_why,
+            unknown,
+            spans,
+        })
+    }
+
+    // Count how many line-endings belong to each group so density only counts confirmed rhyming families (or internal pairs)
+    let group_counts = Map.new<u64, u64>()
+    for l in draft_lines {
+        if l.group > 0 {
+            let c = group_counts.lookup(l.group).unwrap_or(0)
+            group_counts.insert(l.group, c + 1)
+        }
+    }
+
+    // Pass 2: mark internal rhymes, word repetitions, and per-line rhyme density
+    let final_lines = Vec.new<Line>()
+    for row in draft_lines {
+        let l = row.clone()
+        let rhymed_syl: u64 = 0
+        let rep_count: u64 = 0
+        let int_count: u64 = 0
+        let updated_spans = Vec.new<Span>()
+
+        for sp_in in l.spans {
+            let sp = sp_in.clone()
+            let wc = word_counts.lookup(sp.clean).unwrap_or(0)
+            if wc >= 2 {
+                sp.repeats = wc
+                rep_count = rep_count + 1
+            }
+            if sp.position != "end" && !sp.tail.is_empty() && sp.syllables > 0 {
+                // Internal rhyme if its tail matches a line-ending family OR appears >= 2 times across the verse
+                if exact_groups.lookup(sp.tail) is .Some(eg) {
+                    sp.position = "internal"
+                    sp.group = eg
+                    sp.family = family_letter(eg)
+                    sp.relation = "internal"
+                    int_count = int_count + 1
+                    rhymed_syl = rhymed_syl + sp.syllables
+                } else if tail_counts.lookup(sp.tail).unwrap_or(0) >= 2 && !is_trivial_repeat(sp.clean) {
+                    sp.position = "internal"
+                    sp.relation = "internal"
+                    int_count = int_count + 1
+                    rhymed_syl = rhymed_syl + sp.syllables
+                }
+            } else if sp.position == "end" && sp.group > 0 {
+                if group_counts.lookup(sp.group).unwrap_or(0) >= 2 || tail_counts.lookup(sp.tail).unwrap_or(0) >= 2 {
+                    rhymed_syl = rhymed_syl + sp.syllables
+                }
+            }
+            updated_spans.push(sp)
+        }
+
+        l.spans = move updated_spans
+        l.repeats = rep_count
+        l.internal_count = int_count
+        l.density = if l.syllables > 0 { (rhymed_syl * 100) / l.syllables } else { 0 }
+        if int_count > 0 {
+            if !l.why.is_empty() { l.why.push(" · ") }
+            l.why.push("$int_count internal")
+        }
+        if l.bars > 0 || l.breaths > 0 {
+            if !l.why.is_empty() { l.why.push(" · ") }
+            l.why.push("${l.bars} bar / ${l.breaths} breath marks")
+        }
+        final_lines.push(l)
+    }
+    final_lines
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "proof"
+    version: "0.0.1"
+    entry: "proof.main"
+    ffi: Ffi { symbols: ["rhymes"] }
+}

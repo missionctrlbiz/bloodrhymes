@@ -1,0 +1,351 @@
+namespace bloodrhymes.phonetics
+
+@derive(std.Json)
+struct Reading {
+    word: str,
+    phones: str,
+    stress: str,
+    tail: str,
+}
+
+struct Index {
+    base_source: str,
+    lex_source: str,
+    words: Map<str, Vec<Reading>>,
+    overrides: Set<str>,
+    tails: Map<str, Vec<Reading>>,
+    multi_tails: Map<str, Vec<Reading>>,
+    cadence_tails: Map<str, Vec<Reading>>,
+    vowel_tails: Map<str, Vec<Reading>>,
+    coda_tails: Map<str, Vec<Reading>>,
+    eye_tails: Map<str, Vec<Reading>>,
+    perf_tails: Map<str, Vec<Reading>>,
+    one_syl: Map<str, Vec<Reading>>,
+    bridges: Vec<Reading>,
+    invalid: Vec<u64>,
+    lex: LexiconDb,
+}
+
+fn normalize(s: str) -> str {
+    std.text.ascii_lower_str(s.trim().replace("’", "'"))
+}
+
+fn is_vowel_phone(p: str) -> bool {
+    p.ends_with("0") || p.ends_with("1") || p.ends_with("2")
+}
+
+fn strip_stress_digit(p: str) -> str {
+    if is_vowel_phone(p) && p.len() > 1 { p[0..p.len()-1].clone() } else { p.clone() }
+}
+
+// Stressed-to-end vowel sequence without stress digits, e.g. "EH AH IY"
+fn vowel_signature(tail: str) -> str {
+    let out = Vec.new<str>()
+    for p in tail.split(" ") {
+        if p.is_empty() { continue }
+        if is_vowel_phone(p) { out.push(strip_stress_digit(p)) }
+    }
+    std.text.join(out, " ")
+}
+
+// Consonant skeleton from the last stressed vowel onward (must contain >= 1 consonant)
+fn coda_signature(tail: str) -> str {
+    let out = Vec.new<str>()
+    for p in tail.split(" ") {
+        if p.is_empty() { continue }
+        if !is_vowel_phone(p) { out.push(p.clone()) }
+    }
+    std.text.join(out, " ")
+}
+
+// Multisyllabic signature across the last >= 2 vowel syllables (stress-neutral phones from 2nd-to-last vowel)
+fn multi_signature(phones: str) -> str {
+    let parts = Vec.new<str>()
+    let vowel_idx = Vec.new<u64>()
+    for p in phones.split(" ") {
+        if p.is_empty() { continue }
+        if is_vowel_phone(p) { vowel_idx.push(parts.len()) }
+        parts.push(strip_stress_digit(p))
+    }
+    if vowel_idx.len() < 2 { return "" }
+    let start = if vowel_idx.len() >= 3 { vowel_idx[vowel_idx.len() - 3] } else { vowel_idx[vowel_idx.len() - 2] }
+    let span = Vec.new<str>()
+    for i in start..parts.len() { span.push(parts[i].clone()) }
+    std.text.join(span, " ")
+}
+
+// 2-syllable tail signature from exact 2nd-to-last vowel for broad multisyllabic lookup
+fn multi2_signature(phones: str) -> str {
+    let parts = Vec.new<str>()
+    let vowel_idx = Vec.new<u64>()
+    for p in phones.split(" ") {
+        if p.is_empty() { continue }
+        if is_vowel_phone(p) { vowel_idx.push(parts.len()) }
+        parts.push(strip_stress_digit(p))
+    }
+    if vowel_idx.len() < 2 { return "" }
+    let start = vowel_idx[vowel_idx.len() - 2]
+    let span = Vec.new<str>()
+    for i in start..parts.len() { span.push(parts[i].clone()) }
+    std.text.join(span, " ")
+}
+
+// Cadence key from last stressed syllable's stress pattern + final vowel/coda (e.g. "100:IY" for memory/symphony/telemetry, "10:OW" for echo/shadow/hollow)
+fn cadence_signature(stress: str, phones: str) -> str {
+    if stress.len() < 2 { return "" }
+    let start: u64 = stress.len()
+    for i in 0..stress.len() {
+        let d = stress[i..i+1]
+        if d == "1" || d == "2" { start = i }
+    }
+    if start >= stress.len() || stress.len() - start < 2 { return "" }
+    let tail_stress = stress[start..stress.len()].clone()
+    let lk = last_syllable_key(phones)
+    if lk.is_empty() { return "" }
+    "$tail_stress:$lk"
+}
+
+// Final syllable nucleus+coda (stress-stripped), used to compose 2-word compound phrase rhymes
+fn last_syllable_key(phones: str) -> str {
+    let parts = Vec.new<str>()
+    let last_v: u64 = 0
+    let has_v = false
+    for p in phones.split(" ") {
+        if p.is_empty() { continue }
+        if is_vowel_phone(p) { last_v = parts.len(); has_v = true }
+        parts.push(strip_stress_digit(p))
+    }
+    if !has_v { return "" }
+    let out = Vec.new<str>()
+    for i in last_v..parts.len() { out.push(parts[i].clone()) }
+    std.text.join(out, " ")
+}
+
+// Orthographic suffix from the rime vowel cluster (handles silent trailing 'e', e.g. love/move -> "ove", bough/cough -> "ough")
+fn spelling_tail(word: str) -> str {
+    let w = normalize(word)
+    if w.len() < 3 || w.contains(" ") || w.contains("'") || w.contains("-") { return "" }
+    let vowels = "aeiouy"
+    let n = w.len()
+    for i in 0..n {
+        if w.byte(i) < 97 || w.byte(i) > 122 { return "" }
+    }
+    let scan_end = if w.ends_with("e") && n >= 4 && !vowels.contains(w[n-2..n-1]) { n - 1 } else { n }
+    let last_v: u64 = scan_end
+    for i in 0..scan_end {
+        if vowels.contains(w[i..i+1]) { last_v = i }
+    }
+    if last_v >= scan_end { return "" }
+    while last_v > 0 && vowels.contains(w[last_v-1..last_v]) {
+        last_v = last_v - 1
+    }
+    let suffix = w[last_v..n].clone()
+    if suffix.len() < 3 || suffix.len() == n { return "" }
+    suffix
+}
+
+// Performance-delivery phonetic fold: normalizes delivery-bent vowels, -ing/-in', voiced/unvoiced codas, and final stop drops
+fn perform_fold(tail: str) -> str {
+    let raw = Vec.new<str>()
+    for p in tail.split(" ") {
+        if p.is_empty() { continue }
+        let base = strip_stress_digit(p)
+        let mapped = if base == "IH" || base == "IY" { "I" }
+            else if base == "EH" || base == "AE" { "E" }
+            else if base == "AA" || base == "AO" || base == "AH" { "A" }
+            else if base == "UH" || base == "UW" { "U" }
+            else if base == "NG" { "N" }
+            else if base == "Z" { "S" }
+            else if base == "D" { "T" }
+            else if base == "B" { "P" }
+            else if base == "G" { "K" }
+            else if base == "V" { "F" }
+            else if base == "DH" { "TH" }
+            else if base == "ZH" { "SH" }
+            else { base }
+        raw.push(mapped)
+    }
+    // Collapse final N+T / S+T cluster drop common in rap & sung cadence (e.g. mind/mine, fast/pass)
+    if raw.len() >= 3 && raw[raw.len()-1] == "T" && (raw[raw.len()-2] == "N" || raw[raw.len()-2] == "S") {
+        raw = raw.slice(0, raw.len()-1)
+    }
+    std.text.join(raw, " ")
+}
+
+fn reading(word: str, raw: str) -> Option<Reading> {
+    let stress = ""
+    let tail = ""
+    let phones = ""
+    for p in raw.split(" ") {
+        if p.is_empty() { continue }
+        if is_vowel_phone(p) {
+            let vowel = p[0..p.len()-1]
+            if vowel.is_empty() || !" AA AE AH AO AW AY EH ER EY IH IY OW OY UH UW ".contains(" $vowel ") { return .None }
+            stress.push(p[p.len()-1..p.len()])
+            if !p.ends_with("0") { tail = p.clone() }
+            else if !tail.is_empty() { tail.push(" $p") }
+        } else {
+            if !" B CH D DH F G HH JH K L M N NG P R S SH T TH V W Y Z ZH ".contains(" $p ") { return .None }
+            if !tail.is_empty() { tail.push(" $p") }
+        }
+        if !phones.is_empty() { phones.push(" ") }
+        phones.push(p)
+    }
+    if phones.is_empty() { return .None }
+    .Some(Reading { word: word.clone(), phones, stress, tail })
+}
+
+fn push_bucket(mut map: Map<str, Vec<Reading>>, key: str, item: Reading, cap: u64) {
+    if key.is_empty() { return }
+    let group = map.remove(key).unwrap_or([])
+    if cap == 0 || group.len() < cap {
+        group.push(item.clone())
+    }
+    map.insert(key.clone(), move group)
+}
+
+fn index_reading(mut db: Index, r: Reading) {
+    if !r.tail.is_empty() {
+        push_bucket(mut db.tails, r.tail.clone(), r.clone(), 0)
+        push_bucket(mut db.vowel_tails, vowel_signature(r.tail.clone()), r.clone(), 240)
+        push_bucket(mut db.coda_tails, coda_signature(r.tail.clone()), r.clone(), 240)
+        push_bucket(mut db.perf_tails, perform_fold(r.tail.clone()), r.clone(), 240)
+    }
+    let m2 = multi2_signature(r.phones.clone())
+    if !m2.is_empty() {
+        push_bucket(mut db.multi_tails, m2, r.clone(), 240)
+    }
+    let cad = cadence_signature(r.stress.clone(), r.phones.clone())
+    if !cad.is_empty() && (db.lex.count == 0 || db.lex.by_term.contains(r.word)) {
+        push_bucket(mut db.cadence_tails, cad, r.clone(), 0)
+    }
+    let eye = spelling_tail(r.word.clone())
+    if !eye.is_empty() {
+        push_bucket(mut db.eye_tails, eye, r.clone(), 200)
+    }
+}
+
+fn populate_bridges(mut db: Index) {
+    let lead_seeds = [
+        "let", "set", "get", "keep", "deep", "cold", "old", "gold", "new", "true",
+        "blue", "all", "fall", "still", "real", "last", "fast", "dark", "black", "back",
+        "dead", "red", "no", "low", "slow", "high", "wide", "hard", "soft", "sweet",
+        "open", "broken", "golden", "silver", "quiet", "empty", "paper", "velvet",
+        "shadow", "hollow", "heavy", "steady", "double", "every", "never", "under", "over", "after"
+    ]
+    for w in lead_seeds {
+        if db.words.lookup(w) is .Some(rows) {
+            if !rows.is_empty() {
+                db.bridges.push(rows[0].clone())
+            }
+        }
+    }
+    let final_seeds = [
+        "go", "no", "low", "flow", "glow", "show", "snow", "know", "slow", "grow",
+        "day", "way", "stay", "bay", "play", "say", "gray", "pray", "away",
+        "key", "sea", "free", "tree", "be", "me", "see", "three",
+        "night", "light", "sight", "fight", "right", "bright", "flight", "tight",
+        "time", "mind", "line", "shine", "fine", "sign", "mine",
+        "sound", "ground", "down", "crown", "town", "found", "round",
+        "out", "doubt", "fire", "high", "sky", "fly", "try", "lie",
+        "heart", "part", "start", "dark", "rain", "pain", "chain", "flame", "name", "game",
+        "home", "stone", "bone", "cold", "gold", "hold", "fold", "world",
+        "deep", "sleep", "keep", "hand", "land", "stand", "breath", "death",
+        "true", "blue", "through", "new", "moon", "tune", "soon", "room",
+        "wall", "fall", "call", "all", "love", "move", "song", "long", "strong"
+    ]
+    for fw in final_seeds {
+        if db.words.lookup(fw) is .Some(rows) {
+            for r in rows {
+                if r.stress.len() == 1 {
+                    let lk = last_syllable_key(r.phones.clone())
+                    if !lk.is_empty() {
+                        push_bucket(mut db.one_syl, lk, r.clone(), 16)
+                    }
+                }
+            }
+        }
+    }
+    // Also backfill any remaining 1-syllable keys from small/custom dictionaries when bucket is sparse
+    for k in db.words.keys_view() {
+        if k.contains("'") || k.contains(".") || k.contains("-") || k.len() < 2 { continue }
+        if db.words.lookup(k) is .Some(rows) {
+            for r in rows {
+                if r.stress.len() == 1 {
+                    let lk = last_syllable_key(r.phones.clone())
+                    if !lk.is_empty() {
+                        let existing_len = match db.one_syl.get_view(lk) { .Some(g) => g.len(), .None => 0 }
+                        if existing_len < 6 {
+                            push_bucket(mut db.one_syl, lk, r.clone(), 12)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_dict_into(mut db: Index, source: str, is_override: bool) {
+    let line: u64 = 0
+    for row in source.lines() {
+        line = line + 1
+        let clean = row.split("#")[0].trim().replace("\t", " ")
+        if clean.is_empty() || clean.starts_with(";;;") { continue }
+        let at = clean.find(" ") catch { _ => { if !is_override { db.invalid.push(line) }; continue } }
+        let key = normalize(clean[0..at])
+        if key.ends_with(")") && key.contains("(") {
+            let start = key.find("(") catch { _ => continue }
+            let _ = std.num.parse_u64(key[start+1..key.len()-1]) catch { _ => { if !is_override { db.invalid.push(line) }; continue } }
+            key = key[0..start].clone()
+        }
+        if key.is_empty() { if !is_override { db.invalid.push(line) }; continue }
+        let .Some(r) = reading(key, clean[at+1..clean.len()].clone()) else { if !is_override { db.invalid.push(line) }; continue }
+        if !is_override && db.overrides.contains(key) { continue }
+        if is_override && !db.overrides.contains(key) {
+            let _ = db.words.remove(key)
+            let _ = db.overrides.insert(key.clone())
+        }
+        let rows = db.words.remove(key).unwrap_or([])
+        let duplicate = false
+        for prev in rows { if prev.phones == r.phones { duplicate = true } }
+        if !duplicate {
+            rows.push(r.clone())
+            index_reading(mut db, r)
+        }
+        db.words.insert(move key, move rows)
+    }
+}
+
+fn load_full(dict_source: str, lex_source: str, override_source: str) -> Index {
+    let db = Index {
+        base_source: dict_source.clone(),
+        lex_source: lex_source.clone(),
+        words: Map.new<str, Vec<Reading>>(),
+        overrides: Set.new<str>(),
+        tails: Map.new<str, Vec<Reading>>(),
+        multi_tails: Map.new<str, Vec<Reading>>(),
+        cadence_tails: Map.new<str, Vec<Reading>>(),
+        vowel_tails: Map.new<str, Vec<Reading>>(),
+        coda_tails: Map.new<str, Vec<Reading>>(),
+        eye_tails: Map.new<str, Vec<Reading>>(),
+        perf_tails: Map.new<str, Vec<Reading>>(),
+        one_syl: Map.new<str, Vec<Reading>>(),
+        bridges: [],
+        invalid: [],
+        lex: load_lexicon(lex_source),
+    }
+    if !override_source.trim().is_empty() {
+        parse_dict_into(mut db, override_source, true)
+    }
+    parse_dict_into(mut db, dict_source, false)
+    populate_bridges(mut db)
+    db
+}
+
+fn load(source: str) -> Index {
+    load_full(source, "", "")
+}
+
+fn lookup(db: Index, word: str) -> Vec<Reading> {
+    db.words.lookup(normalize(word)).unwrap_or([])
+}

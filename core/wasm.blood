@@ -1,0 +1,32 @@
+namespace bloodrhymes.phonetics
+
+// Caller owns buffers. Return bytes written or a negative status.
+@export("query")
+pub fn query(data: [u8], input: [u8], mode: i32, limit: i32, mut output: [u8]) -> i32 {
+    if mode < 0 || mode > 5 || limit < 1 || limit > 1000 { return -1 }
+    let source = std.text.from_utf8_slice(data) catch { _ => return -1 }
+    let text = std.text.from_utf8_slice(input) catch { _ => return -1 }
+    if text.trim().is_empty() { return -1 }
+    // Allow optional "\n===LEXICON===\n" separator so stateless WASM callers can bundle lexicon TSV too
+    let dict_src = source.clone()
+    let lex_src = ""
+    if source.contains("\n===LEXICON===\n") {
+        let parts = source.split("\n===LEXICON===\n")
+        dict_src = parts[0].clone()
+        if parts.len() > 1 { lex_src = parts[1].clone() }
+    }
+    let db = load_full(dict_src, lex_src, "")
+    if db.words.len() == 0 { return -2 }
+    let action = match mode {
+        2 => "syllables",
+        3 => "analyze",
+        4 => "map",
+        5 => "explore",
+        _ => "rhyme"
+    }
+    let result = reply(db, action, text, mode == 1, limit.to_u64(), true)
+    if result.is_empty() { return -3 }
+    if output.len() < result.len() { return -4 }
+    for i in 0..result.len() { output[i] = result.byte(i) }
+    result.len().to_i32()
+}

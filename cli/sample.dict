@@ -1,0 +1,4 @@
+;;; alternate and invalid records
+read R EH1 D
+read(2) R IY1 D
+bad XX1

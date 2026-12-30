@@ -1,0 +1,10 @@
+namespace studio
+
+// Keep a draft alive when its window is hidden. The host owns explicit quit.
+pub fn draft_close_policy() -> ui.app.ClosePolicy {
+    ui.app.ClosePolicy.Hide
+}
+
+test "the pinned desktop runner exposes the draft close policy" {
+    assert draft_close_policy() == ui.app.ClosePolicy.Hide
+}

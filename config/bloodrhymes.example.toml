@@ -1,0 +1,30 @@
+# Shared defaults. All values are optional user overrides.
+schema_version = 1
+
+[appearance]
+theme = "system" # system, dark, light
+rhyme_palette = "theme" # theme, custom
+# When using custom, set both arrays to lists of #RRGGBB values.
+# rhyme_colors_dark = ["#8DE1BF", "#F4BF82", "#BFBEFF", "#F4A8BD"]
+# rhyme_colors_light = ["#176C51", "#8B4508", "#5145A0", "#8C3052"]
+
+[editor]
+live_rhyme_highlight = true
+syllable_gutter = true
+stress_gutter = true
+
+[autocomplete]
+mode = "manual" # off, manual, automatic
+minimum_prefix = 2 # positive integer
+max_suggestions = 8 # positive integer
+
+[keybindings]
+lookup = "Mod+Shift+R"
+suggest = "Mod+Space"
+accept_suggestion = "Tab" # while the suggestion list is active
+dismiss_suggestion = "Escape"
+
+[voice]
+provider = "disabled" # disabled, local, elevenlabs
+voice_id = "" # provider-specific ID when enabled
+# Provider credentials belong in the platform secret store.
