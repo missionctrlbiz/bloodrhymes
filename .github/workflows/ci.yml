@@ -1,0 +1,169 @@
+name: Build & Verify
+
+# BloodRhymes CI compiles the Blood engine in the cloud so contributor
+# machines do not need LLVM, the Windows SDK or a Blood toolchain installed.
+#
+#   web-wasm       : Blood check/tests -> native CLI -> bloodrhymes.wasm,
+#                    Node WASM smoke, full CLI contract + Chromium/WASM
+#                    parity suite, runnable web package artifact.
+#   windows-desktop: blood tests -> Phonetics.dll -> WPF Studio.exe,
+#                    then the app's own hidden-window --test self-check,
+#                    and the distributable zip artifact.
+#
+# No secrets are used. Every external dependency is pinned by version.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-wasm:
+    name: Web · WASM engine, CLI and browser parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install Clang and LLD (native linker + wasm-ld)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+          clang --version | head -1
+          WASM_LD="$(command -v wasm-ld || true)"
+          if [ -z "$WASM_LD" ]; then
+            CAND="$(ls /usr/bin/wasm-ld-* /usr/lib/llvm-*/bin/wasm-ld 2>/dev/null | head -1 || true)"
+            test -n "$CAND"
+            sudo ln -sf "$CAND" /usr/local/bin/wasm-ld
+            WASM_LD=/usr/local/bin/wasm-ld
+          fi
+          echo "BLOOD_WASM_LD=$WASM_LD" >> "$GITHUB_ENV"
+          "$WASM_LD" --version | head -1
+
+      - name: Install Blood 0.0.27 (pinned toolchain)
+        run: |
+          set -euo pipefail
+          VER=0.0.27
+          curl -fL --retry 3 -o /tmp/blood.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v${VER}/blood-${VER}-linux-x86_64.tar.gz"
+          mkdir -p "$HOME/blood-toolchain"
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/blood-toolchain"
+          BLOOD_BIN="$(find "$HOME/blood-toolchain" -maxdepth 3 -type f -name blood -perm -u+x | head -1)"
+          test -n "$BLOOD_BIN"
+          echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
+          "$BLOOD_BIN" --version
+
+      - name: Syntax-check JavaScript
+        run: |
+          node --check apps/web/signal.js
+          node --check apps/web/engine.js
+          node --check serve-web.mjs
+          node --check mcp/server.mjs
+          node --check scripts/ci-wasm-smoke.mjs
+          node --check scripts/package-web.mjs
+
+      - name: Build Blood CLI and WASM (check, VM + native tests, release builds)
+        run: node cli/build.mjs
+
+      - name: Node WASM smoke (web worker + MCP engine path)
+        run: node scripts/ci-wasm-smoke.mjs
+
+      - name: Install Playwright Chromium for the parity suite
+        run: |
+          npm install --no-save --no-package-lock playwright@1.57.0
+          npx playwright install --with-deps chromium
+
+      - name: Run CLI contract and Chromium/WASM parity tests
+        run: node cli/test.mjs
+
+      - name: Stage runnable web package
+        run: node scripts/package-web.mjs
+
+      - name: Zip web package
+        run: |
+          set -euo pipefail
+          cd dist
+          zip -r -q BloodRhymes-Web-ci.zip BloodRhymes-Web
+          ls -lh BloodRhymes-Web-ci.zip
+
+      - name: Upload web package
+        uses: actions/upload-artifact@v4
+        with:
+          name: BloodRhymes-Web-ci-${{ github.sha }}
+          path: dist/BloodRhymes-Web-ci.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload raw engine artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bloodrhymes-engine-${{ github.sha }}
+          path: |
+            build/bloodrhymes.wasm
+            build/cli/bloodrhymes
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-desktop:
+    name: Windows · WPF Studio and native Phonetics
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up MSVC build environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Blood 0.0.27 (pinned toolchain)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $ver = '0.0.27'
+          $zip = Join-Path $env:RUNNER_TEMP 'blood-windows.zip'
+          Invoke-WebRequest -Uri "https://github.com/anomalyco/blood/releases/download/v$ver/blood-$ver-windows-x86_64.zip" -OutFile $zip
+          $dest = Join-Path $env:USERPROFILE 'blood-toolchain'
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $bin = Join-Path $dest 'bin'
+          if (-not (Test-Path (Join-Path $bin 'blood.exe'))) {
+            throw "blood.exe was not found after extracting $zip"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          & (Join-Path $bin 'blood.exe') --version
+
+      - name: Build and self-test Windows Studio
+        shell: pwsh
+        run: ./apps/desktop/build.ps1
+
+      - name: Upload Windows Studio package
+        uses: actions/upload-artifact@v4
+        with:
+          name: BloodRhymes-Windows-ci-${{ github.sha }}
+          path: build/BloodRhymes-Studio-0.3.0-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
