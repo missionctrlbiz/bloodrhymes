@@ -1,3 +1,8 @@
-cmudict.dict -text
-cmudict.phones -text
+# Corpus files are checksummed byte-for-byte against manifest.json.
+# Git must never rewrite their line endings on checkout: Windows autocrlf
+# converted wordnet.tsv / WORDNET-LICENSE to CRLF and broke the CI hash gate.
+*.dict -text
+*.phones -text
+*.tsv -text
 LICENSE -text
+WORDNET-LICENSE -text
