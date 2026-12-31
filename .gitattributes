@@ -1,0 +1,19 @@
+# Normalize text to LF in the repository and on every checkout, so shell
+# steps and checksummed data behave identically on Linux and Windows runners.
+* text=auto eol=lf
+
+# Byte-exact data and binary assets — never apply EOL conversion or diffs.
+*.dict -text
+*.phones -text
+*.tsv -text
+*.wasm binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.gz binary
+*.tar binary
