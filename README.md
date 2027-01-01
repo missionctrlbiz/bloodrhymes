@@ -18,6 +18,10 @@
 
 ---
 
+**[Open BloodRhymes in Your Browser](https://missionctrlbiz.github.io/bloodrhymes/)**
+
+The hosted studio runs rhyme and dictionary lookups in your browser. GitHub Pages serves the static app and its data files. For the optional server-side model proxy, run the downloadable web package locally. A direct model endpoint used from the hosted app must allow browser requests from the Pages origin.
+
 ## Why BloodRhymes Exists
 
 Most songwriting tools either lock artists into noisy web apps that send every draft to the cloud, or trap them in sterile text boxes with no phonetic awareness. **BloodRhymes** is a fast, obsidian-dark creative control room built on a real **Blood** phonetic & lexical core (`core/*.blood`) compiled to both **WebAssembly** (for the browser) and **native DLL** (for Windows WPF).

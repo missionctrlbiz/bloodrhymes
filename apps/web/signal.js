@@ -48,10 +48,11 @@ const fmt=v=>Number.isFinite(v)&&v>=0?Math.floor(v/60)+':'+String(Math.floor(v%6
 const dial=(name,id,min,max,step,v)=>'<label class="dial"><div class="ring"><div class="knob"></div></div>'+name+'<input type="range" aria-label="'+name+'" id="'+id+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+v+'"></label>';
 const logo='<div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 64" width="80" height="64" fill="none" role="img" aria-label="BloodRhymes"><path d="M12.5 11H29.5L27.2 19H14.8L12.5 11Z" fill="currentColor"/><rect x="14.2" y="21.5" width="13.6" height="2.4" rx="1" fill="currentColor"/><path d="M14.2 25.2H27.8L32.8 40.2L21 56L9.2 40.2L14.2 25.2Z" fill="currentColor"/><circle cx="21" cy="37.2" r="3.4" fill="#0E0F12"/><rect x="19.9" y="39.8" width="2.2" height="16.5" fill="#0E0F12"/><rect x="37" y="22.5" width="3.1" height="21" rx="1.55" fill="currentColor"/><rect x="42.8" y="9" width="3.1" height="46" rx="1.55" fill="currentColor"/><rect x="48.6" y="22" width="3.1" height="22" rx="1.55" fill="currentColor"/><rect x="54.4" y="14" width="3.1" height="36" rx="1.55" fill="currentColor"/><rect x="60.2" y="23.5" width="3.1" height="19" rx="1.55" fill="currentColor"/><rect x="66" y="28.5" width="3.1" height="9" rx="1.55" fill="currentColor"/></svg>BloodRhymes</div>';
 
+const isStaticSite=document.documentElement.dataset.hosting==='static';
 const DEFAULT_ENDPOINTS=[
   {id:'env-proxy',name:'Local Proxy (Env Vars)',kind:'proxy',baseUrl:'http://127.0.0.1:4173/api/proxy',apiKey:'',modelName:'',useProxy:true,status:'untested',lastLatencyMs:null,lastMessage:''},
   {id:'local-ollama',name:'Ollama (Local)',kind:'openai',baseUrl:'http://localhost:11434/v1',apiKey:'',modelName:'',useProxy:false,status:'untested',lastLatencyMs:null,lastMessage:''}
-];
+].filter(endpoint=>!isStaticSite||!endpoint.useProxy);
 
 const DEFAULT_PROJECTS=[
   {
@@ -123,6 +124,7 @@ if(!projects.some(p=>p.kind==='Standalone')){
 }
 let kb=Object.assign(structuredClone(DEFAULT_KB),loadJson(KB_KEY,LEGACY_KEYS.kb,DEFAULT_KB));
 let prefs=Object.assign(structuredClone(DEFAULT_PREFS),loadJson(PREF_KEY,LEGACY_KEYS.prefs,DEFAULT_PREFS));
+if(isStaticSite&&Array.isArray(prefs.endpoints))prefs.endpoints=prefs.endpoints.filter(endpoint=>!endpoint.useProxy);
 if(!Array.isArray(prefs.endpoints)||!prefs.endpoints.length)prefs.endpoints=structuredClone(DEFAULT_ENDPOINTS);
 if(prefs.activeEndpointId===undefined)prefs.activeEndpointId='none';
 const newId=()=>'s-'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8));

@@ -5,7 +5,7 @@ async function load(url) {
   return new Uint8Array(await r.arrayBuffer());
 }
 async function boot(){
-  const [binary,dict,lex]=await Promise.all(['/build/bloodrhymes.wasm','/corpus/cmudict.dict','/corpus/wordnet.tsv'].map(load));
+  const [binary,dict,lex]=await Promise.all(['/build/bloodrhymes.wasm','/corpus/cmudict.dict','/corpus/wordnet.tsv'].map(path => load(new URL('../..' + path, self.location.href))));
   const {instance:{exports:e}}=await WebAssembly.instantiate(binary,{});
   e.__wasm_call_ctors?.();
   function put(bytes){

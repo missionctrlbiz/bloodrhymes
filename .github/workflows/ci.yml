@@ -122,6 +122,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Stage GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: node scripts/package-pages.mjs
+
+      - name: Upload GitHub Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/pages
+
   windows-desktop:
     name: Windows · WPF Studio and native Phonetics
     runs-on: windows-latest
@@ -171,3 +181,19 @@ jobs:
           path: build/BloodRhymes-Studio-0.3.0-win-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+  deploy-pages:
+    name: Deploy Web Studio to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: web-wasm
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
