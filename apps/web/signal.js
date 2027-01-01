@@ -54,53 +54,13 @@ const DEFAULT_ENDPOINTS=[
   {id:'local-ollama',name:'Ollama (Local)',kind:'openai',baseUrl:'http://localhost:11434/v1',apiKey:'',modelName:'',useProxy:false,status:'untested',lastLatencyMs:null,lastMessage:''}
 ].filter(endpoint=>!isStaticSite||!endpoint.useProxy);
 
-const DEFAULT_PROJECTS=[
-  {
-    id:'station-lights',name:'Station Lights',kind:'EP',
-    songs:[
-      {
-        title:'After the Rain',bpm:92,status:'In Rehearsal',
-        sections:['Verse 1','Chorus','Verse 2','Bridge'],
-        lyrics:[
-          'The last bus leaves a ribbon of light\nOn every window down the lane\nMy shoes are full of Saturday night\nMy coat still smells like rain\n\nI keep your ticket in my sleeve\nA little proof we had a place to leave',
-          'After the rain, the city sings\nThrough all the gaps between our things',
-          'I trace the streets we used to know\nThrough pools of red and radio',
-          'A paper moon above the tracks\nThe first train brings the morning back'
-        ],
-        mood:'Nocturnal, reflective, gentle bounce',avoid:'neon, hustle, broken heart',notes:'',wikiSnippets:[]
-      },
-      {
-        title:'Last Train Out',bpm:88,status:'Draft',
-        sections:['Verse 1','Chorus'],
-        lyrics:[
-          'Platform four is quiet now\nJust amber lights and passing clouds\nI fold the note inside my coat\nAnd hum a line I never wrote',
-          'Last train out across the line\nLeaving every doubt behind'
-        ],
-        mood:'Wistful, quiet, late-night',avoid:'',notes:'',wikiSnippets:[]
-      }
-    ]
-  },
-  {
-    id:'singles',name:'Standalone Songs',kind:'Standalone',
-    songs:[
-      {
-        title:'Paper Moon',bpm:96,status:'Draft',
-        sections:['Verse 1'],
-        lyrics:['A paper moon above the bridge\nShadows climbing up the ridge'],
-        mood:'Sparse, cinematic',avoid:'',notes:'',wikiSnippets:[]
-      }
-    ]
-  }
-];
+const DEFAULT_PROJECTS=[{id:'singles',name:'Standalone Songs',kind:'Standalone',songs:[]}];
 const DEFAULT_KB={
   name:'',voice:'',languages:'English',
-  overrides:[
-    {word:'lagos',say:'LAY-gohs',scope:'Artist Default'},
-    {word:'again',say:'uh-GAYN',scope:'This Song'}
-  ]
+  overrides:[]
 };
 const DEFAULT_PREFS={
-  font:20,spacing:1.82,serif:false,bounce:true,preview:true,
+  font:20,spacing:1.82,serif:false,bounce:true,preview:false,
   prompt:28,follow:true,wordHighlight:true,countIn:5,acMode:'auto',modelOnEnter:false,latency:0,
   locale:'en',lyricLang:'en-NG',styleNotes:'',
   mcpEnabled:true,mcpPublicDict:true,mcpPrivateKb:false,mcpExternal:false,mcpWrites:false,
@@ -137,7 +97,9 @@ projects.forEach(p=>p.songs.forEach(s=>{
   if(s.status==='final')s.status='Final';
   if(s.status==='draft')s.status='Draft';
 }));
-let pinned=['echo','midnight','glow'];
+const hasSongs=()=>projects.some(p=>p.songs.length);
+let pinned=[];
+let onboarding=null;
 function saveProjects(){try{localStorage.setItem(STORE_KEY,JSON.stringify(projects))}catch{}}
 function saveKb(){try{localStorage.setItem(KB_KEY,JSON.stringify(kb))}catch{}}
 function savePrefs(){try{localStorage.setItem(PREF_KEY,JSON.stringify(prefs))}catch{}}
@@ -150,7 +112,7 @@ let page=['write','explore','rehearse','album','vault','intel','settings'].inclu
 let settingsTab=params.get('section')||'writing';
 let sub='Map';
 let projIdx=0,songIdx=0,section=0,activeLine=0,activeWordIdx=-1,folded=innerWidth<=1050,focus=false,artId=0,noticeTimer;
-let root='rain',historyWords=[],lookupCache={word:'rain',exact:[],slant:[],syn:[],related:[],senses:[],idioms:[]};
+let root='',historyWords=[],lookupCache={word:'',exact:[],slant:[],syn:[],related:[],senses:[],idioms:[]};
 let completion=null,draftRequest=null,lastSylTotal=null,lastAnalysis=[];
 let rate=1,vol=.75,start=0,end=1,loop=false,queue=[],idx=-1,peaks=null,cdTimer=null,cdLeft=0,cdTotal=0;
 let previewPlaying=false,previewStartPerf=0,previewOffset=0,previewRaf=null;
@@ -901,6 +863,7 @@ function renderMapContent(){
   const big=page==='explore',show=big||sub==='Map',d=lookupCache;
   if($('.pick b'))$('.pick b').textContent=root;
   if($('#Back'))$('#Back').disabled=!historyWords.length;
+  for(const id of ['#Pin','#Insert'])if($(id))$(id).disabled=!root;
   if($('#Pin span'))$('#Pin span').textContent=pinned.includes(root)?'Saved':'Save';
   if(big&&$('#lookup'))$('#lookup').value=root;
 
@@ -1362,7 +1325,7 @@ function switchSong(pi,si,dest){
   stopCountdown(false);
   if(isRecording&&recorder){try{recorder.stop()}catch{}isRecording=false}
   audio.pause();
-  saveCurrentSongAudio();
+  if(curProj()?.songs[songIdx])saveCurrentSongAudio();
   previewOffset=0;
   projIdx=pi;songIdx=si;section=0;activeLine=0;activeWordIdx=-1;
   restoreSongAudio(pi,si);
@@ -1370,11 +1333,97 @@ function switchSong(pi,si,dest){
   render();
   scheduleAnalyze();
 }
-function openNewSongDialog(defaultProjIdx=projIdx){
-  $('#songName').value='';
-  const sel=$('#songDest');
-  sel.innerHTML=projects.map((pr,i)=>'<option value="'+i+'" '+(i===defaultProjIdx?'selected':'')+'>'+esc(pr.name)+' ('+pr.kind+')</option>').join('');
-  $('#newSong').returnValue='';$('#newSong').showModal();$('#songName').focus();
+function openNewSongDialog(dest=projIdx){
+  onboarding={dest,prompt:'',brief:null};
+  render();
+  $('#songBrief')?.focus();
+}
+function briefFromPrompt(prompt){
+  const titleMatch=prompt.match(/\b(?:called|titled|title:)\s+["“]([^"”\n]+)["”]/i);
+  const subject=prompt.replace(/^(?:i want to |i'm trying to |please )?(?:write|make|create|draft)\s+(?:an?\s+)?/i,'')
+    .replace(/^.*?\b(?:song|track|verse|rap|hook|ballad|chorus)\s+about\s+/i,'')
+    .split(/[\n.!?;,]|\s+(?:in the style of|with a|at \d+)\s+/i)[0].trim();
+  const title=titleMatch?.[1]||subject.split(/\s+/).slice(0,6).join(' ')
+    .replace(/\b[a-z]/gi,m=>m.toUpperCase());
+  const mood=(prompt.match(/\b(?:wistful|dark|gentle|somber|angry|calm|intimate|playful|euphoric|reflective|restless|hopeful|melancholic|tense|romantic|nostalgic|defiant|quiet|raw)\b/gi)||[])
+    .map(s=>s.toLowerCase()).filter((s,i,a)=>a.indexOf(s)===i).join(', ');
+  const bpm=Number(prompt.match(/\b(\d{2,3})\s*bpm\b/i)?.[1]);
+  const anchors=[...new Set((subject.toLowerCase().match(/[\p{L}]{3,}/gu)||[])
+    .filter(w=>!isFillerWord(w)))].slice(0,6).join(', ');
+  const avoid=prompt.match(/\b(?:avoid|without|no)\s+([^.!?\n]+)/i)?.[1]?.trim()||'';
+  return {
+    title:title.slice(0,70)||'Untitled Song',mood,avoid,bpm:bpm>=40&&bpm<=240?bpm:92,
+    notes:[
+      prompt?'Creative Brief: '+prompt.replace(/\s*\n\s*/g,' '):'',
+      anchors?'Images to Explore: '+anchors:'',
+      subject?'Writing Direction: Start with a concrete detail from '+subject.slice(0,160)+
+        '. Let the next section change what that detail means.':''
+    ].filter(Boolean).join('\n\n')
+  };
+}
+function renderOnboarding(){
+  const state=onboarding;
+  const draft=state.brief;
+  const destinations=projects.map((p,i)=>'<option value="'+i+'" '+(i===state.dest?'selected':'')+'>'+esc(p.name)+'</option>').join('');
+  app.className='onboarding';
+  app.dataset.page='onboarding';
+  app.innerHTML='<section class="onboardCard" aria-labelledby="onboardTitle">'+
+    '<div class="onboardBrand">'+logo+'</div>'+
+    '<p class="onboardStep">'+(draft?'Review Your Song Brief':'Start a Song')+'</p>'+
+    '<h1 id="onboardTitle">'+(draft?'Give the Song Direction':'What Are You Creating?')+'</h1>'+
+    (draft?
+      '<p class="onboardIntro">Edit the details below before you open the lyric editor. These notes become the context for local suggestions.</p>'+
+      '<form id="onboardReview"><div class="onboardGrid">'+
+      '<div class="field"><label for="onTitle">Song Title</label><input id="onTitle" type="text" maxlength="70" value="'+esc(draft.title)+'" required></div>'+
+      '<div class="field"><label for="onDest">Save In</label><select id="onDest">'+destinations+'</select></div>'+
+      '<div class="field"><label for="onMood">Mood &amp; Energy</label><input id="onMood" type="text" maxlength="180" value="'+esc(draft.mood)+'"></div>'+
+      '<div class="field"><label for="onAvoid">Words or Clichés to Avoid</label><input id="onAvoid" type="text" maxlength="180" value="'+esc(draft.avoid)+'"></div></div>'+
+      '<div class="field"><label for="onTrack">Track KB</label><textarea id="onTrack" maxlength="12000" rows="5">'+esc(draft.notes)+'</textarea></div>'+
+      '<div class="field"><label for="onArtist">Artist KB <span>(Optional)</span></label><textarea id="onArtist" maxlength="12000" rows="2" placeholder="Your voice, languages, influences, or writing preferences">'+esc(draft.artist??kb.voice)+'</textarea></div>'+
+      '<div class="onboardActions"><button class="solid" type="submit">Open Blank Studio</button><button id="onBack" type="button" class="soft">Edit Prompt</button></div></form>':
+      '<p class="onboardIntro">A short prompt is enough. Try a story, a feeling, an image, or a tempo. The studio will turn it into a brief you can edit.</p>'+
+      '<form id="onboardPrompt"><div class="field"><label for="songBrief">Song Idea</label><textarea id="songBrief" maxlength="3000" rows="5" placeholder="A wistful song about the last bus home, awake in a quiet city, at 92 BPM">'+esc(state.prompt)+'</textarea></div>'+
+      '<div class="onboardActions"><button class="solid" type="submit">Prepare Song Brief</button><button id="onBlank" class="soft" type="button">Start Blank</button>'+
+      (hasSongs()?'<button id="onCancel" class="soft" type="button">Back to Library</button>':'')+'</div></form>')+
+    '<p class="onboardPrivacy">Your prompt and notes are processed locally in this browser.</p></section>';
+  if(draft){
+    $('#onBack').onclick=()=>{state.brief=null;render();$('#songBrief').focus()};
+    $('#onboardReview').onsubmit=e=>{
+      e.preventDefault();
+      const title=$('#onTitle').value.trim();
+      if(!title){$('#onTitle').focus();return}
+      const pi=Number($('#onDest').value);
+      const artist=$('#onArtist').value.trim();
+      if(artist!==kb.voice){kb.voice=artist;saveKb()}
+      startOnboardSong(pi,{...draft,title,mood:$('#onMood').value.trim(),avoid:$('#onAvoid').value.trim(),notes:$('#onTrack').value.trim()});
+    };
+  }else{
+    $('#onboardPrompt').onsubmit=e=>{
+      e.preventDefault();
+      state.prompt=$('#songBrief').value.trim();
+      if(!state.prompt){$('#songBrief').focus();return}
+      state.brief=briefFromPrompt(state.prompt);
+      render();
+      $('#onTitle').focus();
+      $('#onTitle').select();
+    };
+    $('#onBlank').onclick=()=>startOnboardSong(state.dest,briefFromPrompt(''));
+    if($('#onCancel'))$('#onCancel').onclick=()=>{onboarding=null;render()};
+  }
+}
+function startOnboardSong(pi,brief){
+  const project=projects[pi];
+  if(!project)return;
+  const {title,bpm,mood,avoid,notes}=brief;
+  project.songs.push({id:newId(),title,bpm,mood,avoid,notes,status:'Draft',sections:['Verse 1'],lyrics:[''],wikiSnippets:[]});
+  lookupSeq++;
+  root='';
+  lookupCache={word:root,exact:[],slant:[],syn:[],related:[],senses:[],idioms:[]};
+  historyWords=[];
+  onboarding=null;
+  saveProjects();
+  switchSong(pi,project.songs.length-1,'write');
+  $('#editor')?.focus();
 }
 function insertWord(word){
   const ed=$('#editor');
@@ -1448,6 +1497,8 @@ async function toggleRecord(){
 
 function render(){
   if(completion)clearDraft();
+  if(!hasSongs()&&!onboarding)onboarding={dest:standaloneProjEntry().i,prompt:'',brief:null};
+  if(onboarding){renderOnboarding();return}
   app.className=(folded?'folded':'')+(focus?' focus':'');app.dataset.page=page;applyPrefs();
   const body=page==='write'?songView()+mapPanel():page==='explore'?mapPanel()+'<article class="panel details"></article>':page==='rehearse'?rehearseView():page==='album'?albumView():page==='vault'?vaultView():page==='intel'?intelView():settingsView();
   app.innerHTML=topBar()+sideBar()+'<div class="workspace">'+body+'</div>'+deck();
@@ -1619,18 +1670,11 @@ $('#newPart').onclose=()=>{
   const s=curSong();if(ren)s.sections[section]=v;else{s.sections.push(v);s.lyrics.push('');section=s.sections.length-1}
   saveProjects();render();
 };
-$('#newSong').onclose=()=>{
-  const v=$('#songName').value.trim();if($('#newSong').returnValue!=='save'||!v)return;
-  const destIdx=Number($('#songDest').value);
-  const pi=Number.isFinite(destIdx)&&projects[destIdx]?destIdx:projIdx;
-  projects[pi].songs.push({id:newId(),title:v,bpm:92,status:'Draft',sections:['Verse 1'],lyrics:[''],mood:'',avoid:'',notes:'',wikiSnippets:[]});
-  saveProjects();switchSong(pi,projects[pi].songs.length-1,'write');
-};
 $('#newProject').onclose=()=>{
   const v=$('#projName').value.trim();if($('#newProject').returnValue!=='save'||!v)return;
   const kind=$('#projKind').value||'EP';
-  projects.push({id:'p-'+Date.now(),name:v,kind,songs:[{id:newId(),title:'Untitled Song',bpm:92,status:'Draft',sections:['Verse 1'],lyrics:[''],mood:'',avoid:'',notes:'',wikiSnippets:[]}]});
-  saveProjects();switchSong(projects.length-1,0,'album');
+  projects.push({id:'p-'+Date.now(),name:v,kind,songs:[]});
+  saveProjects();openNewSongDialog(projects.length-1);
 };
 
 app.onclick=e=>{
@@ -1662,10 +1706,10 @@ app.onclick=e=>{
   else if(k.track!=null)load(+k.track);
 };
 window.addEventListener('keydown',e=>{
-  if($('#newPart').open||$('#newSong').open||$('#newProject').open)return;
+  if(onboarding||$('#newPart').open||$('#newProject').open)return;
   if(e.key==='Escape'&&cdLeft>0)stopCountdown(true);
 });
+if(hasSongs()&&!curProj().songs.length)projIdx=projects.findIndex(p=>p.songs.length);
 render();
-runLookup('rain');
-scheduleAnalyze();
+if(!onboarding)scheduleAnalyze();
 })();

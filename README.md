@@ -20,7 +20,7 @@
 
 **[BloodRhymes Lyric Studio](https://bloodrhymes.pages.dev/)**
 
-The hosted studio runs rhyme and dictionary lookups in your browser. Cloudflare Pages serves the static app and its data files. For the optional server-side model proxy, run the downloadable web package locally. A direct model endpoint used from the hosted app must allow browser requests from the Pages origin.
+Start with a short prompt or choose Start Blank. BloodRhymes turns the prompt into an editable song brief, saves the Track and Artist KB locally, and opens an empty lyric editor. The hosted studio runs rhyme and dictionary lookups in your browser. Cloudflare Pages serves the static app and its data files. For the optional server-side model proxy, run the downloadable web package locally. A direct model endpoint used from the hosted app must allow browser requests from the Pages origin.
 
 ## Why BloodRhymes Exists
 
