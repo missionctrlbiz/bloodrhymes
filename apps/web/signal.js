@@ -526,7 +526,90 @@ function clearDraft(){
   completion=null;
   renderAc();
 }
-async function requestModelNextLines(ed){
+function offlineLyricIdea(item){
+  const tr=curSong(),before=item.original.slice(0,item.at);
+  const target=detectRhymeTarget(before);
+  const tokens=s=>(s.toLowerCase().match(/[\p{L}]{3,}/gu)||[]).filter(w=>!isFillerWord(w));
+  const context=new Set(tokens(before.split('\n').slice(-5).join(' ')+' '+tr.title+' '+(tr.mood||'')));
+  const avoid=[...parseAvoidSet(tr)];
+  const existing=new Set(item.original.split('\n').map(line=>line.trim().toLowerCase()));
+  const alreadyUsed=new Set();
+  const sources=[
+    [tr.notes,'Track KB',3],
+    [(tr.wikiSnippets||[]).map(s=>s.text).join('\n'),'Track Wiki',1],
+    [kb.voice,'Artist KB',0],
+    ...tr.lyrics.flatMap((lyric,i)=>i!==section?[[lyric,tr.sections[i],2]]:[])
+  ];
+  const drafts=[];
+  for(const [source,label,weight] of sources){
+    const lines=String(source||'').split('\n');
+    let passage=[];
+    const add=()=>{
+      if(!passage.length)return;
+      const score=passage.reduce((sum,line)=>{
+        const words=tokens(line);
+        const overlap=[...new Set(words)].filter(word=>context.has(word)).length;
+        const cadence=Math.abs(estSyllables(line)-target.targetSyl);
+        const tail=cleanWord(line.split(/\s+/).at(-1));
+        const exact=lookupCache.word===target.rhymeWord&&lookupCache.exact.some(x=>x.word===tail);
+        return sum+overlap*3-cadence+(exact?4:0);
+      },0)/passage.length;
+      drafts.push({lines:passage,label,score:score+weight+(passage.length>1?2:0)});
+      passage=[];
+    };
+    for(const raw of lines){
+      const line=raw.replace(/^\s*[-*]\s+/,'').trim();
+      const key=line.toLowerCase();
+      if(line.length>100||tokens(line).length<2||estSyllables(line)>18||existing.has(key)||
+         alreadyUsed.has(key)||avoid.some(phrase=>key.includes(phrase))||
+         /^(?:#|https?:|[\w ]{1,22}:)/i.test(line)){
+        add();
+        continue;
+      }
+      alreadyUsed.add(key);
+      passage.push(line);
+      if(passage.length===3)add();
+    }
+    add();
+  }
+  drafts.sort((a,b)=>b.score-a.score);
+  return drafts[0];
+}
+function setDraft(item,lines,label){
+  const prefix=item.at&&item.ed.value[item.at-1]!=='\n'?'\n':'';
+  item.text=prefix+lines.join('\n');
+  item.label=label;
+  item.status='ready';
+}
+async function localCompletion(item){
+  const idea=offlineLyricIdea(item);
+  if(idea){
+    setDraft(item,idea.lines,'From '+idea.label);
+    renderAc();
+    return;
+  }
+  const word=wordUnderCaret(item.ed).word;
+  if(word&&!isFillerWord(word)&&engineState!=='err'){
+    try{
+      const hits=await query(word,0);
+      if(completion!==item||!currentDraft())return;
+      const ctx=songContextWords();
+      const matches=rankWords((hits||[]).map(h=>({word:h.entry.word,syllables:h.syllables})),
+        new Set(),ctx,ctx.avoidSet).filter(h=>h.word!==word&&
+          (COMMON_LYRIC_WORDS.has(h.word)||ctx.freq.has(h.word)));
+      if(matches.length){
+        setDraft(item,[matches[0].word],'Rhyme Starter');
+        renderAc();
+        return;
+      }
+    }catch{}
+  }
+  if(completion===item&&currentDraft()){
+    item.status='offline';
+    renderAc();
+  }
+}
+async function requestModelNextLines(ed,useModel=true){
   if(!ed||prefs.acMode==='off'||ed.selectionStart!==ed.selectionEnd)return;
   clearDraft();
   const cursor=ed.selectionStart;
@@ -535,12 +618,9 @@ async function requestModelNextLines(ed){
   const item={ed,original:ed.value,cursor,at,status:'loading'};
   completion=item;
   const ep=activeEndpoint();
-  if(!ep?.modelName){
-    item.status='offline';
+  if(!ep?.modelName||!useModel){
     renderAc();
-    const context=wordUnderCaret(ed);
-    if(context.word)runLookup(context.word);
-    return;
+    return localCompletion(item);
   }
   const req=new AbortController();
   draftRequest=req;
@@ -565,8 +645,7 @@ async function requestModelNextLines(ed){
       .map(s=>s.trim().replace(/^(?:[-*]\s+|\d+[.)]\s+)/,''))
       .filter(s=>s&&!s.startsWith(String.fromCharCode(96).repeat(3))).slice(0,4);
     if(lines.length<2)throw Error('The model returned fewer than two lyric lines.');
-    item.text=(at&&ed.value[at-1]!=='\n'?'\n':'')+lines.join('\n');
-    item.status='ready';
+    setDraft(item,lines,'Model Draft');
   }catch(err){
     if(completion!==item||!currentDraft())return;
     item.status='error';
@@ -758,7 +837,7 @@ function renderAc(){
   if(!active)return;
   const item=completion;
   if(item.status==='offline'){
-    dock.innerHTML='<span>Offline rhymes are in Word Explore. Connect a model for full-line drafts.</span><button id="acOpenModels">Model Settings</button>';
+    dock.innerHTML='<span>Add a lyric or a few lines to Track KB for local suggestions.</span><button id="acOpenModels">Model Settings</button>';
     $('#acOpenModels').onclick=()=>{settingsTab='models';navigate('settings')};
     return;
   }
@@ -766,9 +845,10 @@ function renderAc(){
     dock.textContent=item.status==='loading'?'Drafting Continuation…':item.error;
     return;
   }
-  dock.innerHTML='<pre class="completionExcerpt"></pre><div class="completionActions"><span>Model Draft</span><button id="acceptDraft">Accept <kbd>Tab</kbd></button><button id="dismissDraft">Dismiss <kbd>Esc</kbd></button></div>';
+  dock.innerHTML='<pre class="completionExcerpt"></pre><div class="completionActions"><span id="draftOrigin"></span><button id="acceptDraft">Accept <kbd>Tab</kbd></button><button id="dismissDraft">Dismiss <kbd>Esc</kbd></button></div>';
   const excerpt=$('.completionExcerpt');
   excerpt.textContent=item.text.trim();
+  $('#draftOrigin').textContent=item.label;
   $('#acceptDraft').onmousedown=$('#dismissDraft').onmousedown=e=>e.preventDefault();
   $('#acceptDraft').onclick=acceptDraft;
   $('#dismissDraft').onclick=clearDraft;
@@ -1398,8 +1478,7 @@ function render(){
       curSong().lyrics[section]=ed.value;
       saveProjects();
       scheduleAnalyze();
-      if(e.inputType==='insertLineBreak'&&prefs.acMode==='auto'&&
-        (prefs.modelOnEnter||!activeEndpoint()?.modelName))requestModelNextLines(ed);
+      if(e.inputType==='insertLineBreak'&&prefs.acMode==='auto')requestModelNextLines(ed,prefs.modelOnEnter);
     };
     ed.onscroll=()=>{if(completion?.status==='ready')renderAc()};
     const discardStale=()=>{if(completion&&!currentDraft())clearDraft()};

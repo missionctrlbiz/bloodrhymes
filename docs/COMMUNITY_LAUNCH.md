@@ -9,7 +9,8 @@ Ready-to-post copy for the **Blood programming language** community channels, Re
 | Channel | URL / Handle | Angle |
 |---|---|---|
 | **Dedicated Blood Subreddit** | `r/Blood_AI_Language` | Full technical + creative showcase, WASM + native DLL build notes, open to contributors |
-| **Blood GitHub / Ecosystem** | `github.com/anomalyco/blood` (Discussions / Showcases) | Real-world Blood app compiling core logic to both WASM and native Windows DLL |
+| **Blood Discord** | [Official invite](https://discord.gg/blood-lang) | Share a demo and ask for feedback in the appropriate showcase channel |
+| **Awesome Blood** | [Contribution guidelines](https://github.com/awesome-blood/awesome-blood/blob/main/contributing.md) | Suggest the studio for the creative tools directory |
 | **Programming Languages** | `r/ProgrammingLanguages` | Systems-to-creative showcase: Blood + WASM worker + WordNet 3.1 offline index |
 | **LocalLLaMA** | `r/LocalLLaMA` | Offline-first lyric studio with BYO OpenAI-compatible model + Outbound Privacy Gate |
 | **OpenCode Community** | `r/opencode` | Built with Blood (from the OpenCode team), includes local MCP server |

@@ -28,10 +28,10 @@ Most songwriting tools either lock artists into noisy web apps that send every d
 
 - **Zero accounts. Zero cloud lock-in. Zero telemetry.**
 - **Runs 100% offline** with **CMUdict (135,166 entries)** + **Princeton WordNet 3.1** indexed locally inside your browser or desktop app.
-- **Inline lyric drafts.** With a model configured, use Autocomplete or Ctrl+Space to preview a multi-line continuation. Tab accepts it and Escape dismisses it. Enable model requests on Enter in Writing & Autocomplete. Offline rhyme and dictionary tools are available in Explore.
+- **Inline autocomplete works without setup.** It ranks reusable lines from song sections, Artist KB, Track KB and Wiki context, or offers a phonetic rhyme starter when it has enough lyric context. Tab accepts and Escape dismisses. A connected model is optional for writing new continuations.
 - **Bring Your Own OpenAI-Compatible Model** (Ollama, LiteLLM, vLLM, OpenAI, etc.) with a live **Outbound Privacy Gate** showing the exact JSON payload before anything leaves your device.
 
-> **Open to Developers & Contributors** — BloodRhymes is an open MIT flagship built to showcase real-world systems + creative tooling in **Blood**. PRs, compiler feedback, phonetic corpus extensions, mobile ports, and MCP integrations are all welcome.
+> **Open to Developers & Contributors** — BloodRhymes is an open MIT flagship built to showcase real-world systems + creative tooling in **Blood**. [Try a test session or contribute](CONTRIBUTING.md). Compiler feedback, phonetic corpus extensions, mobile ports, and MCP integrations are welcome.
 
 ---
 

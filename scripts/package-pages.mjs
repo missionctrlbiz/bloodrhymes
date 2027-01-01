@@ -78,7 +78,8 @@ const studio = readFileSync(join(root, 'apps/web/index.html'), 'utf8');
 write('apps/web/index.html', studio.replace('<html lang="en">', '<html lang="en" data-hosting="static">'));
 copy('apps/landing/index.html', 'index.html');
 copy('apps/landing/landing.css', 'landing.css');
-copy('docs/assets/write.png', 'media/write.png');
+copy('apps/landing/landing.js', 'landing.js');
+for (const name of ['write', 'explore', 'rehearse']) copy('docs/assets/' + name + '.png', 'media/' + name + '.png');
 copy('docs/assets/hero-banner.webp', 'media/studio.webp');
 
 const warmup = readFileSync(join(root, 'apps/landing/warm-studio.js'), 'utf8');

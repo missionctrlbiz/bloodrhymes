@@ -3,58 +3,97 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="BloodRhymes is a free, open-source songwriting studio with phonetic rhyme search, a lyric workspace and rehearsal tools.">
-  <meta name="theme-color" content="#100f14">
-  <title>BloodRhymes — Lyric Studio</title>
+  <meta name="description" content="BloodRhymes is an open-source studio for writing, finding rhymes and rehearsing lyrics.">
+  <meta name="theme-color" content="#100b0e">
+  <title>BloodRhymes | Lyric Studio</title>
   <link rel="icon" href="./assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./landing.css">
   <script defer src="./warm-studio.js"></script>
+  <script defer src="./landing.js"></script>
 </head>
 <body>
-  <header class="site-header wrap">
+  <header class="mast wrap">
     <a class="brand" href="./"><img src="./assets/brand/favicon.svg" alt="" width="32" height="32">BloodRhymes</a>
     <nav aria-label="Main navigation">
-      <a href="#workflow">Features</a>
-      <a href="https://github.com/missionctrlbiz/bloodrhymes">GitHub</a>
+      <a href="#inside">Inside the Studio</a>
+      <a href="https://github.com/missionctrlbiz/bloodrhymes">Source</a>
     </nav>
   </header>
   <main>
-    <section class="hero wrap" aria-labelledby="headline">
-      <div class="hero-copy">
-        <p class="label">An Open-Source Lyric Studio</p>
-        <h1 id="headline">Find the words.<br>Hear the flow.</h1>
-        <p class="intro">Write lyrics, explore how words sound together, and rehearse over your own beat. Your drafts and audio stay in your browser unless you choose to send writing context to a model.</p>
+    <section class="hero" aria-labelledby="headline">
+      <div class="hero-plate" aria-hidden="true"><img src="./media/studio.webp" alt="" width="1600" height="900" fetchpriority="high"></div>
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="hero-inner wrap">
+        <div class="hero-copy">
+          <p class="label">The Open-Source Lyric Studio</p>
+          <h1 id="headline">Write it.<br>Find its rhythm.</h1>
+          <p class="intro">A space to write lyrics, follow a rhyme, and rehearse over your own beat.</p>
+          <div class="actions">
+            <a class="button" data-studio href="./apps/web/">Launch Studio</a>
+            <a class="text-link" href="https://github.com/missionctrlbiz/bloodrhymes/releases/latest">Download for Windows</a>
+          </div>
+          <p class="availability">Free to use. No account required.</p>
+        </div>
+        <div class="hero-frame" aria-hidden="true">
+          <div class="monitor-head"><span></span> Writing Workspace</div>
+          <img src="./media/write.png" alt="" width="1440" height="900">
+        </div>
+      </div>
+    </section>
+    <div class="engine-strip">
+      <div class="wrap"><span>Powered by Blood</span><span>CMUdict &amp; WordNet</span><span>Local audio playback</span></div>
+    </div>
+    <section class="walkthrough wrap" id="inside" aria-labelledby="workflow-title">
+      <header class="walkthrough-head">
+        <p class="label">Inside the Studio</p>
+        <h2 id="workflow-title">From the first line<br>to the first take.</h2>
+      </header>
+      <div class="walk-grid">
+        <div class="steps">
+          <article class="step" data-screen="0">
+            <h3>Write</h3>
+            <p>Build a song one section at a time. Keep the track’s story and your artist notes within reach, and audition an inline suggestion before you add it.</p>
+            <img class="step-image" src="./media/write.png" alt="Lyric editor with the rhyme map beside it" width="1440" height="900" loading="lazy">
+          </article>
+          <article class="step" data-screen="1">
+            <h3>Explore</h3>
+            <p>Search by sound. Find exact and near rhymes, follow word relationships, and save the words that fit what you’re writing.</p>
+            <img class="step-image" src="./media/explore.png" alt="Explore view showing word relationships and definitions" width="1440" height="900" loading="lazy">
+          </article>
+          <article class="step" data-screen="2">
+            <h3>Rehearse</h3>
+            <p>Bring in a backing track, cue your lines, and loop a section until the delivery feels right. Record a scratch take and play it back.</p>
+            <img class="step-image" src="./media/rehearse.png" alt="Rehearse view with synced lyrics and the backing track waveform" width="1440" height="900" loading="lazy">
+          </article>
+        </div>
+        <div class="sticky-monitor" aria-hidden="true">
+          <div class="monitor-head"><span></span><span id="screen-name">Write</span></div>
+          <div class="screens">
+            <img class="visible" src="./media/write.png" alt="" width="1440" height="900">
+            <img src="./media/explore.png" alt="" width="1440" height="900" loading="lazy">
+            <img src="./media/rehearse.png" alt="" width="1440" height="900" loading="lazy">
+          </div>
+          <div class="monitor-timeline"><div id="screen-progress"></div></div>
+        </div>
+      </div>
+    </section>
+    <section class="closing">
+      <div class="wrap closing-inner">
+        <div>
+          <p class="label">Open for Contributions</p>
+          <h2>Make the next line<br>your own.</h2>
+          <p>Try the studio, tell us where it falls short, or help build what comes next.</p>
+        </div>
         <div class="actions">
           <a class="button" data-studio href="./apps/web/">Launch Studio</a>
-          <a class="text-link" href="https://github.com/missionctrlbiz/bloodrhymes/releases">Download for Windows</a>
+          <a class="text-link" href="https://github.com/missionctrlbiz/bloodrhymes/issues">Report Feedback</a>
         </div>
-        <p class="note">Free to use. No account required.</p>
-      </div>
-      <figure class="studio-preview">
-        <div class="preview-label"><span></span> The Writing Workspace</div>
-        <img src="./media/write.png" alt="BloodRhymes lyric editor next to its phonetic rhyme and writing tools" width="1440" height="900" fetchpriority="high">
-      </figure>
-    </section>
-    <section class="workflow wrap" id="workflow" aria-labelledby="workflow-title">
-      <h2 id="workflow-title">From Draft to Take</h2>
-      <div class="feature-list">
-        <article><h3>Write</h3><p>Organize songs into sections and keep track notes, artist references, and ideas close to your lyrics.</p></article>
-        <article><h3>Explore</h3><p>Find exact and near rhymes by sound. Follow word relationships and definitions from CMUdict and WordNet.</p></article>
-        <article><h3>Rehearse</h3><p>Load a backing track, set loop points, and record a scratch vocal you can play back and download.</p></article>
-      </div>
-    </section>
-    <section class="closing wrap">
-      <img src="./media/studio.webp" alt="" width="1600" height="900" loading="lazy" decoding="async">
-      <div>
-        <h2>Words Stay in Your Hands</h2>
-        <p>The Blood engine runs rhyme and dictionary searches on your device. If you connect a supported model, the Outbound Privacy Gate shows the writing context that will be sent.</p>
-        <a class="button" data-studio href="./apps/web/">Launch Studio</a>
       </div>
     </section>
   </main>
-  <footer class="wrap site-footer">
-    <span>BloodRhymes by MissionCTRL</span>
-    <a href="https://github.com/missionctrlbiz/bloodrhymes">Source &amp; Contributions</a>
-  </footer>
+  <footer class="wrap foot"><span>BloodRhymes by MissionCTRL</span><a href="https://github.com/missionctrlbiz/bloodrhymes">GitHub</a></footer>
 </body>
 </html>
