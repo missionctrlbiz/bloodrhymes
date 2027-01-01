@@ -1,4 +1,4 @@
-# BloodRhymes 0.3 · command line
+# BloodRhymes 0.10.0 · command line
 
 Extract the entire ZIP. Keep the `corpus` directory beside `bloodrhymes.exe`. In PowerShell, run these from the extracted folder:
 
@@ -20,7 +20,7 @@ Extract the entire ZIP. Keep the `corpus` directory beside `bloodrhymes.exe`. In
 The default pronunciation dictionary is US English CMUdict (`corpus/cmudict.dict`), paired with the offline Princeton WordNet 3.1 lexical graph (`corpus/wordnet.tsv`).
 - Override paths via `--dict FILE`, `--lexicon FILE`, `--overrides FILE`, or environment variables `BLOODRHYMES_DICT`, `BLOODRHYMES_LEXICON`, and `BLOODRHYMES_OVERRIDES`.
 - Custom overrides use CMUdict line syntax (`akobo AA0 K OW1 B OW0`) and take priority over base entries.
-- Invalid base rows are skipped with line numbers on `stderr`. Missing terms, unavailable corpora, invalid options, and the reserved `search-kb` command (scheduled for v0.4 Artist Library) exit with status `2`.
+- Invalid base rows are skipped with line numbers on `stderr`. Missing terms, unavailable corpora, invalid options, and the reserved `search-kb` command (scheduled for v0.10.0 Artist Library) exit with status `2`.
 
 ## Relationship modes & contextual controls
 

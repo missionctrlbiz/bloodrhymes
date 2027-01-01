@@ -1,6 +1,6 @@
 Package {
     name: "bloodrhymes"
-    version: "0.3.0"
+    version: "0.10.0"
     entry: "bloodrhymes.phonetics.main"
     ffi: Ffi { symbols: ["query", "open_index", "open_studio", "replace_studio", "lookup_index", "close_index"] }
 }

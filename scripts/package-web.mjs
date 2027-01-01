@@ -1,5 +1,5 @@
 // Stages the runnable BloodRhymes web distribution into
-// dist/BloodRhymes-Web/ — the same runtime file set as the v0.4 web zip:
+// dist/BloodRhymes-Web/ — the same runtime file set as the v0.10.0 web zip:
 // static app, prebuilt WASM, corpus, brand assets, MCP server and docs art.
 //
 // The folder is intentionally runnable: `node serve-web.mjs` from its root.

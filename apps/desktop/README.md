@@ -1,4 +1,4 @@
-# BloodRhymes Studio 0.3 · Windows x64
+# BloodRhymes Studio 0.10.0 · Windows x64
 
 Extract the whole ZIP, then open BloodRhymes.exe. The Windows app uses WPF, a native Blood pronunciation library and NAudio. No account or network is needed at runtime. Keep the application files together. The separate Blood UI trial does not save drafts and is excluded from the ZIP.
 

@@ -1,6 +1,6 @@
 {
   "name": "bloodrhymes",
-  "version": "0.3.0",
+  "version": "0.10.0",
   "private": true,
   "scripts": {
     "build": "pwsh -NoProfile -File apps/desktop/build.ps1",

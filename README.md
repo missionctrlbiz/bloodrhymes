@@ -10,8 +10,8 @@
 
 <p align="center">
   <img alt="Built in Blood" src="https://img.shields.io/badge/Core-Blood_WASM_%2B_Native-C83737?style=flat-square&labelColor=0E0F12" />
-  <img alt="Web v0.4" src="https://img.shields.io/badge/Web_Studio-v0.4.0-D6334C?style=flat-square&labelColor=0E0F12" />
-  <img alt="Windows WPF v0.3" src="https://img.shields.io/badge/Windows_WPF-v0.3.0-8CB0F5?style=flat-square&labelColor=0E0F12" />
+  <img alt="Web v0.10.0" src="https://img.shields.io/badge/Web_Studio-v0.4.0-D6334C?style=flat-square&labelColor=0E0F12" />
+  <img alt="Windows WPF v0.10.0" src="https://img.shields.io/badge/Windows_WPF-v0.3.0-8CB0F5?style=flat-square&labelColor=0E0F12" />
   <img alt="Offline First" src="https://img.shields.io/badge/Offline-CMUdict_%2B_WordNet_3.1-66CBA8?style=flat-square&labelColor=0E0F12" />
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-9AA0B0?style=flat-square&labelColor=0E0F12" />
 </p>
@@ -103,8 +103,8 @@ Most songwriting tools either lock artists into noisy web apps that send every d
 BloodRhymes/
 ├── core/                 # Blood language phonetic & lexical engine (*.blood)
 ├── apps/
-│   ├── web/              # Lyric Studio v0.4 (vanilla HTML/CSS/JS + Blood WASM worker)
-│   ├── desktop/          # Windows WPF Studio v0.3 (C# + native Phonetics.dll)
+│   ├── web/              # Lyric Studio v0.10.0 (vanilla HTML/CSS/JS + Blood WASM worker)
+│   ├── desktop/          # Windows WPF Studio v0.10.0 (C# + native Phonetics.dll)
 │   │   └── native/       # Experimental Blood native UI exploration
 │   └── mobile/           # Future companion lane
 ├── cli/                  # BloodRhymes CLI + tests
@@ -153,7 +153,7 @@ Then in the app: **Settings → Models & Dictionaries → Local Proxy (Env Vars)
 
 > **Security:** Never commit `.env` files or API keys. `.gitignore` excludes `.env*` by default while keeping `.env.example` committed.
 
-### Windows Desktop Studio (`apps/desktop/` — WPF v0.3)
+### Windows Desktop Studio (`apps/desktop/` — WPF v0.10.0)
 
 Download **`BloodRhymes-Windows-v0.3.0-win-x64.zip`** from the [Releases](../../releases) page, extract, and run `BloodRhymes.exe` — or build from source on Windows with the Blood toolchain + PowerShell:
 

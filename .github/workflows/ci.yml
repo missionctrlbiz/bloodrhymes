@@ -178,7 +178,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BloodRhymes-Windows-ci-${{ github.sha }}
-          path: build/BloodRhymes-Studio-0.3.0-win-x64.zip
+          path: build/BloodRhymes-Studio-0.10.0-win-x64.zip
           if-no-files-found: error
           retention-days: 14
 

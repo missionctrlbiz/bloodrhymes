@@ -77,7 +77,7 @@ Repo & prebuilt web/Windows releases: `https://github.com/missionctrlbiz/bloodrh
 
 Hi everyone,
 
-We're excited to share **BloodRhymes — Lyric Studio**, an open-source (MIT) songwriting studio built on a real **Blood** phonetic engine compiled to both **WebAssembly** (Web Studio v0.4) and **native Windows** (WPF v0.3).
+We're excited to share **BloodRhymes — Lyric Studio**, an open-source (MIT) songwriting studio built on a real **Blood** phonetic engine compiled to both **WebAssembly** (Web Studio v0.10.0) and **native Windows** (WPF v0.10.0).
 
 **What's inside:**
 - **Local Blood WASM + CMUdict (135,166 entries) + Princeton WordNet 3.1** — fast, private, offline rhyme and imagery exploration.

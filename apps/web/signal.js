@@ -1,4 +1,4 @@
-/* BloodRhymes — Lyric Studio v0.4 (Live Blood WASM + WordNet + Local Artist KB) */
+/* BloodRhymes — Lyric Studio v0.10.0 (Live Blood WASM + WordNet + Local Artist KB) */
 (()=>{
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)],app=$('main'),audio=$('audio');
 const STORE_KEY='bloodrhymes.v04.projects';
@@ -1091,7 +1091,7 @@ function settingsView(){
         '<div class="row" style="flex-wrap:wrap"><button id="expAllJson" class="solid">'+icon('down')+'Export All JSON</button><button id="exp2" class="soft">Export Active Song</button><button id="reset" class="soft">Restore Defaults</button></div>'+
       '</div></div>';
   }
-  return '<div class="panel settingsShell">'+hero('Settings','BloodRhymes v0.4 · Workspace & Models')+
+  return '<div class="panel settingsShell">'+hero('Settings','BloodRhymes v0.10.0 · Workspace & Models')+
     '<div class="settingsLayout"><div class="settingsNav">'+tabs.map(([k,ic,l])=>'<button data-stab="'+k+'" class="'+(settingsTab===k?'active':'')+'">'+icon(ic)+l+'</button>').join('')+'</div><div class="settingsBody">'+body+'</div></div></div>';
 }
 

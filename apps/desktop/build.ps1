@@ -40,4 +40,4 @@ if($p.ExitCode){Get-Content "$env:TEMP/BloodRhymes-error.log" -Tail 14;throw "Te
 Get-Content build/studio-test.txt
 Copy-Item apps/desktop/README.md build/studio/README.md
 $files=Get-ChildItem build/studio -File | Where-Object Extension -in '.md','.txt','.tsv','.dict','.exe','.dll','.json',''
-Compress-Archive -LiteralPath $files.FullName -DestinationPath build/BloodRhymes-Studio-0.3.0-win-x64.zip -Force
+Compress-Archive -LiteralPath $files.FullName -DestinationPath build/BloodRhymes-Studio-0.10.0-win-x64.zip -Force

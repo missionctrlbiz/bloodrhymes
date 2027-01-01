@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * BloodRhymes Local MCP Server (v0.7)
+ * BloodRhymes Local MCP Server (v0.10.0)
  * Zero-dependency stdio JSON-RPC 2.0 server backed directly by Blood WASM,
  * CMUdict, and Princeton WordNet 3.1.
  *
@@ -25,7 +25,7 @@ const kbFlagIdx = ARGS.indexOf('--kb');
 const KB_PATH = kbFlagIdx >= 0 && ARGS[kbFlagIdx + 1] ? path.resolve(ARGS[kbFlagIdx + 1]) : null;
 
 const PROTOCOL_VERSION = '2024-11-05';
-const SERVER_INFO = { name: 'bloodrhymes-mcp', version: '0.7.0' };
+const SERVER_INFO = { name: 'bloodrhymes-mcp', version: '0.10.0' };
 
 let engineState = null;
 
