@@ -1,12 +1,21 @@
 // One worker owns the Blood runtime and its thread-bound index.
-async function load(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw Error(url);
-  return new Uint8Array(await r.arrayBuffer());
+const appRoot = new URL('../../', self.location.href);
+async function load(path, format) {
+  const url = new URL(path, appRoot);
+  const response = await fetch(url, format ? {cache:'force-cache'} : undefined);
+  if (!response.ok) throw Error('Unable to load ' + path + ' (' + response.status + ')');
+  if (!format) return new Uint8Array(await response.arrayBuffer());
+  const stream = response.body.pipeThrough(new DecompressionStream(format));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
+
 async function boot(){
-  const [binary,dict,lex]=await Promise.all(['/build/bloodrhymes.wasm','/corpus/cmudict.dict','/corpus/wordnet.tsv'].map(path => load(new URL('../..' + path, self.location.href))));
-  const {instance:{exports:e}}=await WebAssembly.instantiate(binary,{});
+  const corpus = self.bloodHostedCorpus?.();
+  const dictionaries = corpus ? corpus.paths : ['corpus/cmudict.dict', 'corpus/wordnet.tsv'];
+  const [{instance:{exports:e}},dict,lex] = await Promise.all([
+    load('build/bloodrhymes.wasm').then(binary => WebAssembly.instantiate(binary, {})),
+    ...dictionaries.map(path => load(path, corpus?.format))
+  ]);
   e.__wasm_call_ctors?.();
   function put(bytes){
     const ptr=e.blood_alloc(bytes.length,16)>>>0;

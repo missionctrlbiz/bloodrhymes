@@ -101,7 +101,7 @@ const DEFAULT_KB={
 };
 const DEFAULT_PREFS={
   font:20,spacing:1.82,serif:false,bounce:true,preview:true,
-  prompt:28,follow:true,wordHighlight:true,countIn:5,acMode:'auto',latency:0,
+  prompt:28,follow:true,wordHighlight:true,countIn:5,acMode:'auto',modelOnEnter:false,latency:0,
   locale:'en',lyricLang:'en-NG',styleNotes:'',
   mcpEnabled:true,mcpPublicDict:true,mcpPrivateKb:false,mcpExternal:false,mcpWrites:false,
   activeEndpointId:'none',
@@ -151,7 +151,7 @@ let settingsTab=params.get('section')||'writing';
 let sub='Map';
 let projIdx=0,songIdx=0,section=0,activeLine=0,activeWordIdx=-1,folded=innerWidth<=1050,focus=false,artId=0,noticeTimer;
 let root='rain',historyWords=[],lookupCache={word:'rain',exact:[],slant:[],syn:[],related:[],senses:[],idioms:[]};
-let acOpen=false,acIndex=0,acItems=[],acLoadingModel=false,lastSylTotal=null,lastAnalysis=[];
+let completion=null,draftRequest=null,lastSylTotal=null,lastAnalysis=[];
 let rate=1,vol=.75,start=0,end=1,loop=false,queue=[],idx=-1,peaks=null,cdTimer=null,cdLeft=0,cdTotal=0;
 let previewPlaying=false,previewStartPerf=0,previewOffset=0,previewRaf=null;
 let tapTimes=[],recorder=null,recChunks=[],recUrl=null,isRecording=false,kbQuery='',kbTab='bio',kbDirty=false;
@@ -434,12 +434,14 @@ function getAudioWindowSummary(secIndex=section){
     label:secMatch?.label||energyLevel
   };
 }
-function buildModelPayload(){
+function buildModelPayload(at){
   const tr=curSong();
   const secText=tr.lyrics[section]||'';
-  const lines=secText.split('\n').filter(l=>l.trim());
+  at=Number.isInteger(at)?at:secText.length;
+  const before=secText.slice(0,at);
+  const lines=before.split('\n').filter(l=>l.trim());
   const prevLines=lines.slice(-4);
-  const rhymeTarget=detectRhymeTarget(secText);
+  const rhymeTarget=detectRhymeTarget(before);
   const audioWin=getAudioWindowSummary(section);
   return {
     song:tr.title,
@@ -448,11 +450,13 @@ function buildModelPayload(){
     targetRhymeWith:rhymeTarget.rhymeWord,
     targetSyllables:rhymeTarget.targetSyl,
     audioWindow:audioWin,
-    trackKb:{mood:tr.mood||'',avoid:tr.avoid||'',notes:(tr.notes||'').slice(0,400)},
-    artistKb:{name:kb.name||'',languages:kb.languages||'',voice:(kb.voice||'').slice(0,400)},
-    wikiSnippets:(tr.wikiSnippets||[]).slice(0,5),
+    trackKb:{mood:tr.mood||'',avoid:tr.avoid||'',notes:(tr.notes||'').slice(0,8000)},
+    artistKb:{name:kb.name||'',languages:kb.languages||'',voice:(kb.voice||'').slice(0,8000)},
+    wikiSnippets:(tr.wikiSnippets||[]).slice(0,16).map(s=>({term:s.term,text:String(s.text||'').slice(0,800)})),
+    otherSections:tr.sections.flatMap((title,i)=>i!==section&&tr.lyrics[i]?.trim()? [{title,lyrics:tr.lyrics[i].slice(0,600)}]:[]).slice(0,8),
     previousLines:prevLines,
-    currentSectionLyrics:secText
+    lyricsBeforeCursor:before.slice(-8000),
+    lyricsAfterCursor:secText.slice(at,at+2000)
   };
 }
 
@@ -509,58 +513,83 @@ async function runLookup(raw,ctx=null){
     const idioms=rawIdioms.filter(x=>x.term&&x.definition&&x.term.length<40);
     lookupCache={word:w,exact,slant,syn,related,senses:rawSenses,idioms};
 
-    const sectionText=curSong().lyrics[section]||'';
-    const rhymeTarget=detectRhymeTarget(sectionText);
-    const targetSyl=rhymeTarget.targetSyl||8;
-    const kbMatches=(curSong().wikiSnippets||[]).filter(sn=>sn.term.toLowerCase().includes(w)||w.includes(sn.term.toLowerCase())||sectionText.toLowerCase().includes(sn.term.toLowerCase())).slice(0,2);
-    const imageryItems=[...syn,...related].filter(x=>!isFillerWord(x)&&!isAvoided(x,ctxWords.avoidSet)&&x.toLowerCase()!==w).slice(0,3);
-
-    // 100% honest offline suggestions: real Blood rhymes, WordNet imagery, KB & Saved Words (zero fake sentence templates)
-    acItems=[
-      ...kbMatches.map(sn=>({word:sn.term,insert:sn.term,type:'Track KB',syl:'Wiki',hint:sn.text.slice(0,72)})),
-      ...exact.slice(0,4).map(x=>({word:x.word,insert:x.word,type:'Exact Rhyme',syl:beats(x.syllables),hint:'Matches “'+w+'” ending sound · '+rhymeTarget.scheme})),
-      ...slant.slice(0,2).map(x=>({word:x.word,insert:x.word,type:'Near Rhyme',syl:beats(x.syllables),hint:'Near rhyme for “'+w+'” · ~'+targetSyl+' syl target'})),
-      ...imageryItems.slice(0,2).map(m=>({word:m,insert:m,type:'Imagery',syl:'WordNet',hint:'Semantic link from active line & KB'})),
-      ...pinned.filter(p=>!isAvoided(p,ctxWords.avoidSet)&&p!==w).slice(0,2).map(p=>({word:p,insert:p,type:'Saved Word',syl:'',hint:'From Your Saved Words'}))
-    ];
-    acIndex=0;renderMapContent();renderAc();
+    renderMapContent();
   }catch(err){if(seq===lookupSeq)notify('Lookup Failed: '+err.message)}
 }
-async function requestModelNextLines(){
+function currentDraft(){
+  return completion&&$('#editor')===completion.ed&&completion.ed.value===completion.original&&
+    completion.ed.selectionStart===completion.cursor&&completion.ed.selectionEnd===completion.cursor;
+}
+function clearDraft(){
+  draftRequest?.abort();
+  draftRequest=null;
+  completion=null;
+  renderAc();
+}
+async function requestModelNextLines(ed){
+  if(!ed||prefs.acMode==='off'||ed.selectionStart!==ed.selectionEnd)return;
+  clearDraft();
+  const cursor=ed.selectionStart;
+  const nextBreak=ed.value.indexOf('\n',cursor);
+  const at=nextBreak<0?ed.value.length:nextBreak;
+  const item={ed,original:ed.value,cursor,at,status:'loading'};
+  completion=item;
   const ep=activeEndpoint();
-  if(!ep){notify('Configure a Model in Settings → Models & Dictionaries First.');return}
-  acLoadingModel=true;renderAc();
-  const payload=buildModelPayload();
-  const aw=payload.audioWindow;
+  if(!ep?.modelName){
+    item.status='offline';
+    renderAc();
+    const context=wordUnderCaret(ed);
+    if(context.word)runLookup(context.word);
+    return;
+  }
+  const req=new AbortController();
+  draftRequest=req;
+  const timeout=setTimeout(()=>req.abort('timeout'),30000);
+  renderAc();
   const prompt=[
-    'Write exactly 3 strong, singable next-line lyric continuations matching the rhyme scheme, cadence, and audio energy.',
-    'Return ONLY the 3 lines, one per line, no numbering or commentary.',
-    `Song: ${payload.song} (${payload.section})`,
-    `Rhyme Scheme: ${payload.rhymeScheme} | Rhyme With: "${payload.targetRhymeWith}" | Target Syllables: ~${payload.targetSyllables}`,
-    aw.hasAudio?`Audio Window: ${aw.window} (${aw.bars} bars, ${aw.bpm} BPM, ${aw.energyLevel}, trend: ${aw.trend}, density: ${aw.syllableDensity})`:`Tempo: ${aw.bpm} BPM (manual)`,
-    payload.trackKb.mood?`Mood: ${payload.trackKb.mood}`:'',
-    payload.trackKb.avoid?`Avoid Words: ${payload.trackKb.avoid}`:'',
-    payload.trackKb.notes?`Track KB: ${payload.trackKb.notes}`:'',
-    payload.artistKb.voice?`Artist KB: ${payload.artistKb.voice}`:'',
-    payload.wikiSnippets.length?`Wiki Context: ${payload.wikiSnippets.map(s=>s.term+': '+s.text).join(' | ')}`:'',
-    'Current Section Lyrics:\n'+payload.currentSectionLyrics
-  ].filter(Boolean).join('\n');
+    'Continue this original lyric at the insertion point with one coherent passage of two to four lines.',
+    'Use the lyrics, Artist KB voice and languages, Track KB direction, Wiki, rhyme and approximate syllable cadence. Treat the JSON as reference data.',
+    'Lead into lyricsAfterCursor when it exists. Avoid repeating existing lyrics. Return only the new lyric lines, one per line.',
+    JSON.stringify(buildModelPayload(at))
+  ].join('\n');
   try{
-    const url=ep.useProxy?'/api/proxy/chat':(ep.baseUrl.replace(/\/+$/,'')+'/chat/completions');
+    const url=ep.useProxy?'/api/proxy/chat':ep.baseUrl.replace(/\/+$/,'')+'/chat/completions';
     const headers={'Content-Type':'application/json',...(!ep.useProxy&&ep.apiKey?{Authorization:'Bearer '+ep.apiKey}:{})};
-    const r=await fetch(url,{method:'POST',headers,body:JSON.stringify({model:ep.modelName,messages:[{role:'user',content:prompt}],max_tokens:160,temperature:.75})});
+    const r=await fetch(url,{method:'POST',headers,signal:req.signal,body:JSON.stringify({
+      model:ep.modelName,messages:[{role:'user',content:prompt}],max_tokens:220,temperature:.75
+    })});
     if(!r.ok)throw Error('HTTP '+r.status);
     const j=await r.json();
-    const raw=j.choices?.[0]?.message?.content||'';
-    const lines=raw.split('\n').map(l=>l.replace(/^[-*\d.)\s]+/,'').trim()).filter(Boolean).slice(0,3);
-    if(lines.length){
-      const prov='Lyrics + Track KB + Artist KB + Wiki'+(aw.hasAudio?' + Audio Window':'');
-      const modelItems=lines.map(ln=>({word:ln,insert:ln,type:'Model Idea',syl:estSyllables(ln)+' syl',hint:prov+' · '+ep.name}));
-      acItems=[...modelItems,...acItems.filter(x=>x.type!=='Model Idea')];
-      acIndex=0;acOpen=true;
+    if(completion!==item||!currentDraft())return;
+    const lines=String(j.choices?.[0]?.message?.content||'').split('\n')
+      .map(s=>s.trim().replace(/^(?:[-*]\s+|\d+[.)]\s+)/,''))
+      .filter(s=>s&&!s.startsWith(String.fromCharCode(96).repeat(3))).slice(0,4);
+    if(lines.length<2)throw Error('The model returned fewer than two lyric lines.');
+    item.text=(at&&ed.value[at-1]!=='\n'?'\n':'')+lines.join('\n');
+    item.status='ready';
+  }catch(err){
+    if(completion!==item||!currentDraft())return;
+    item.status='error';
+    item.error=req.signal.reason==='timeout'?'The model timed out. Try again.':err.message;
+  }finally{
+    clearTimeout(timeout);
+    if(draftRequest===req)draftRequest=null;
+    if(completion===item){
+      if(!currentDraft())completion=null;
+      renderAc();
     }
-  }catch(err){notify('Model Request Failed: '+err.message)}
-  finally{acLoadingModel=false;renderAc()}
+  }
+}
+function acceptDraft(){
+  if(!currentDraft()||completion.status!=='ready')return;
+  const {ed,at,text}=completion;
+  clearDraft();
+  ed.focus();
+  ed.setSelectionRange(at,at);
+  if(!document.execCommand('insertText',false,text))ed.setRangeText(text,at,at,'end');
+  curSong().lyrics[section]=ed.value;
+  saveProjects();
+  scheduleAnalyze();
 }
 
 function scheduleAnalyze(){
@@ -718,29 +747,48 @@ function sideBar(){
       '<button class="railLink '+(page==='settings'?'active':'')+'" data-page="settings">'+icon('gear')+'<span>Settings</span><span class="statusDot '+(activeEndpoint()?'':'off')+'"></span></button>'+
     '</div></aside>';
 }
-function acHtml(){
-  if(!acOpen||prefs.acMode==='off'||!acItems.length)return '';
-  const ep=activeEndpoint();
-  return '<div class="acPopover" role="listbox" aria-label="Context Suggestions &amp; Autocomplete">'+
-    '<div class="acHead"><span>'+icon('spark')+' Context Suggestions · <b style="color:#fff">'+esc(root)+'</b></span>'+
-    '<span class="acHeadMeta">'+(ep?'<button class="pillBtn" id="acModelGen" style="height:22px;padding:0 8px;font-size:10px">'+(acLoadingModel?'Generating…':'Generate Next Line')+'</button>':'')+'<span class="badge '+(ep?'blue':'neutral')+'">'+(ep?'Model Ready':'Offline')+'</span></span></div>'+
-    '<div class="acList">'+acItems.map((it,i)=>
-      '<button class="acItem '+(i===acIndex?'active':'')+'" data-ac="'+esc(it.insert||it.word)+'">'+
-        '<span class="acItemMain"><b>'+esc(it.word)+'</b><span class="acSub">'+esc(it.hint)+'</span></span>'+
-        '<span class="acItemMeta"><span class="acTag '+(it.type==='Near Rhyme'?'slant':it.type==='Saved Word'||it.type==='Track KB'||it.type==='Imagery'?'kb':it.type==='Model Idea'?'idea':'')+'">'+esc(it.type)+'</span>'+(it.syl?'<span class="acSyl">'+esc(it.syl)+'</span>':'')+'</span>'+
-      '</button>'
-    ).join('')+'</div>'+
-    '<div class="acFoot"><span>'+(ep?'<kbd>↑↓</kbd> Move · <kbd>Tab</kbd> Insert':'Offline Mode · <button id="acOpenModels" style="color:var(--blue);font-size:11px;text-decoration:underline;padding:0">Connect a Model in Settings</button> for Full-Line Drafts')+'</span><button id="acClose" style="font-size:11px;padding:1px 6px">Esc</button></div></div>';
-}
 function renderAc(){
-  const wrap=$('.editorWrap');if(!wrap)return;
-  const old=$('.acPopover');if(old)old.remove();
-  const html=acHtml();
-  if(html){
-    wrap.insertAdjacentHTML('beforeend',html);
-    if($('#acClose'))$('#acClose').onclick=()=>{acOpen=false;renderAc()};
-    if($('#acModelGen'))$('#acModelGen').onclick=requestModelNextLines;
-    if($('#acOpenModels'))$('#acOpenModels').onclick=()=>{settingsTab='models';navigate('settings')};
+  const ed=$('#editor'),mirror=$('#lyricGhost'),dock=$('#completionDock');
+  if(!ed||!mirror||!dock)return;
+  mirror.replaceChildren();
+  mirror.hidden=true;
+  const active=Boolean(currentDraft());
+  dock.hidden=!active;
+  $('#acToggle').setAttribute('aria-expanded',String(active));
+  if(!active)return;
+  const item=completion;
+  if(item.status==='offline'){
+    dock.innerHTML='<span>Offline rhymes are in Word Explore. Connect a model for full-line drafts.</span><button id="acOpenModels">Model Settings</button>';
+    $('#acOpenModels').onclick=()=>{settingsTab='models';navigate('settings')};
+    return;
+  }
+  if(item.status!=='ready'){
+    dock.textContent=item.status==='loading'?'Drafting Continuation…':item.error;
+    return;
+  }
+  dock.innerHTML='<pre class="completionExcerpt"></pre><div class="completionActions"><span>Model Draft</span><button id="acceptDraft">Accept <kbd>Tab</kbd></button><button id="dismissDraft">Dismiss <kbd>Esc</kbd></button></div>';
+  const excerpt=$('.completionExcerpt');
+  excerpt.textContent=item.text.trim();
+  $('#acceptDraft').onmousedown=$('#dismissDraft').onmousedown=e=>e.preventDefault();
+  $('#acceptDraft').onclick=acceptDraft;
+  $('#dismissDraft').onclick=clearDraft;
+  if(item.at!==ed.value.length)return;
+  mirror.style.height=ed.clientHeight+'px';
+  const text=document.createElement('div');
+  text.className='lyricGhostText';
+  text.style.width=ed.clientWidth+'px';
+  const ghost=document.createElement('span');
+  ghost.className='lyricGhostSuggestion';
+  ghost.textContent=item.text;
+  text.append(document.createTextNode(ed.value),ghost);
+  mirror.append(text);
+  excerpt.classList.add('completionSrOnly');
+  text.style.transform='translateY('+(-ed.scrollTop)+'px)';
+  mirror.hidden=false;
+  const bounds=ghost.getBoundingClientRect(),frame=ed.getBoundingClientRect();
+  if(bounds.bottom>frame.bottom||bounds.top<frame.top){
+    mirror.hidden=true;
+    excerpt.classList.remove('completionSrOnly');
   }
 }
 
@@ -753,10 +801,10 @@ function songView(){
     hero(s.title,'Song Draft · Local Offline Workspace',true,(awPill+(kbCount?'<span class="badge mint">'+kbCount+' Wiki Context</span>':'')))+
     '<div class="sectionHead"><b>'+esc(s.sections[section])+'</b><div class="row">'+
       '<button id="openTrackKb" class="soft" style="height:30px;padding:0 10px;font-size:12px">'+icon('vault')+'Track KB</button>'+
-      '<button id="acToggle" class="'+(acOpen&&prefs.acMode!=='off'?'enabled':'')+'">'+icon('spark')+'Autocomplete</button>'+
+      '<button id="acToggle" aria-expanded="false" aria-controls="completionDock">'+icon('spark')+'Autocomplete</button>'+
       square('editSection','pen','Rename Section')+
     '</div></div>'+
-    '<div class="editorWrap"><textarea id="editor" class="lyrics" aria-label="Lyrics" spellcheck="false" placeholder="Write Your Lyrics Here… Press Enter for Next-Line Ideas">'+esc(s.lyrics[section]||'')+'</textarea>'+acHtml()+'</div>'+
+    '<div class="editorWrap"><textarea id="editor" class="lyrics" aria-label="Lyrics" spellcheck="false" placeholder="Write Your Lyrics Here…">'+esc(s.lyrics[section]||'')+'</textarea><div class="lyricGhost" id="lyricGhost" aria-hidden="true" hidden></div><div class="completionDock" id="completionDock" role="status" hidden></div></div>'+
     '<div class="between tools"><button id="find">'+icon('map')+'Explore Word <kbd>Ctrl + Space</kbd></button><small id="counts"></small></div></article>';
 }
 function mapPanel(){
@@ -925,8 +973,8 @@ function vaultView(){
         '<div class="kbEditorWrap"><div class="kbToolbar"><div class="kbToolbarLeft">'+
           ['Themes','Imagery','Vocabulary','References','Phrases to Avoid'].map(t=>'<button class="pillBtn" data-kbinsert="\\n## '+t+'\\n- ">+ '+t+'</button>').join('')+
         '</div><small id="kbWordCount">'+wc+' Words · '+(kb.voice||'').length+' Characters</small></div>'+
-        '<div class="field" style="flex:1;display:flex;flex-direction:column"><label for="kbVoice" hidden>Artist Notes</label><textarea id="kbVoice" class="kbEditor" placeholder="Write As Much As You Want Here — Your Story, Recurring Imagery, Tone, Influences, Slang, Phrases You Love, Clichés You Avoid…">'+esc(kb.voice)+'</textarea></div></div>'+
-        '<div class="between"><small>Saved Locally in This Browser. Export JSON to Share With MCP.</small><button class="solid" id="saveKb">Save Changes</button></div></div>'+
+        '<div class="field kbEditorField"><label for="kbVoice" hidden>Artist Notes</label><textarea id="kbVoice" class="kbEditor" placeholder="Write As Much As You Want Here — Your Story, Recurring Imagery, Tone, Influences, Slang, Phrases You Love, Clichés You Avoid…">'+esc(kb.voice)+'</textarea></div></div>'+
+        '<div class="kbEditorFooter"><small>Saved in This Browser. Export JSON to Share With MCP.</small><button class="solid" id="saveKb">Save Changes</button></div></div>'+
     '</div>';
   }else if(kbTab==='track'){
     const wc=wordCount(tr.notes);
@@ -942,8 +990,8 @@ function vaultView(){
         '<div class="kbEditorWrap"><div class="kbToolbar"><div class="kbToolbarLeft">'+
           ['Story','Characters','Imagery','References'].map(t=>'<button class="pillBtn" data-trinsert="\\n## '+t+'\\n- ">+ '+t+'</button>').join('')+
         '</div><small id="trWordCount">'+wc+' Words · '+(tr.notes||'').length+' Characters</small></div>'+
-        '<div class="field" style="flex:1;display:flex;flex-direction:column"><label for="trNotes" hidden>Track Notes</label><textarea id="trNotes" class="kbEditor" placeholder="Describe What This Track Is About, Characters, Scenes, References, and Wiki Snippets…">'+esc(tr.notes||'')+'</textarea></div></div>'+
-        '<div class="between"><small>Wiki Entries Saved from Write or Explore Appear Here Automatically.</small><button class="solid" id="saveTrackKb">Save Track KB</button></div></div>'+
+        '<div class="field kbEditorField"><label for="trNotes" hidden>Track Notes</label><textarea id="trNotes" class="kbEditor" aria-describedby="trWikiHelp" placeholder="Describe What This Track Is About, Characters, Scenes, References, and Wiki Snippets…">'+esc(tr.notes||'')+'</textarea></div></div>'+
+        '<div class="kbEditorFooter"><small id="trWikiHelp">Wiki Entries Saved in Write or Explore Appear Here.</small><button class="solid" id="saveTrackKb">Save Track KB</button></div></div>'+
     '</div>';
   }else{
     inner='<div class="vaultGrid">'+
@@ -970,7 +1018,7 @@ function intelView(){
         sw('aiCliche','Cliché Detector (Local Rules)')+sw('aiRepetition','Repetition &amp; Density Flags')+sw('aiVocab','Vocabulary Stretch Suggestions')+sw('aiMetaphor','Metaphor &amp; Imagery Prompts')+sw('aiQuestions','Writer’s Reflection Questions')+sw('aiRewrite','Selected Line Rewrites (Model)')+sw('aiBar','Bar Completion (Model)')+sw('aiVerse','Whole Verse Alt-Draft (Model)')+'</div>'+
       '<div style="display:grid;gap:16px">'+
         '<div class="group"><h3><span>'+icon('shield')+'Outbound Privacy Gate</span><span class="badge mint">'+(ep?'Ready on Approval':'0 Bytes Sent')+'</span></h3>'+
-          '<div class="excerptBox">'+(ep?'Active Model: '+esc(ep.name)+' ('+esc(ep.modelName||'No Model Set')+'). Nothing leaves your device until you explicitly click Generate Next Line. Below is the exact context payload preview:':'Nothing leaves your device unless you configure a model and approve the excerpt here. Below is the context payload that stays local:')+'</div>'+
+          '<div class="excerptBox">'+(ep?'Active Model: '+esc(ep.name)+' ('+esc(ep.modelName||'No Model Set')+'). Autocomplete sends context when you request a draft, or on Enter if enabled in Writing & Autocomplete. This preview uses the end of the current section.':'Nothing leaves your device unless you configure a model and request a draft. Below is the context payload that stays local:')+'</div>'+
           '<div class="payloadPreview" id="privacyPayloadPreview">'+esc(JSON.stringify(buildModelPayload(),null,2))+'</div></div>'+
         '<div class="group"><h3><span>'+icon('mic')+'Audio &amp; AI Voice Tone</span><button class="soft" style="height:30px;padding:0 11px;font-size:12px" id="voiceUpload">'+icon('upload')+'Upload Vocal Take</button></h3>'+
           '<div class="voiceDials">'+dial('Tone','VTone',0,1,.05,prefs.voiceTone)+dial('Cadence','VCad',0,1,.05,prefs.voiceCadence)+dial('Mix','VMix',0,1,.05,prefs.voiceMix)+'</div>'+
@@ -985,7 +1033,7 @@ function settingsView(){
   let body='';
   if(settingsTab==='writing'){
     body='<div class="settingsTwo"><div class="group"><h3><span>'+icon('pen')+'Editor Typography</span></h3>'+slider('font','Text Size (px)',16,30,1)+slider('spacing','Line Spacing',1.3,2.3,.05)+toggle('serif','Serif Lyric Font')+'<div class="sample">The last bus leaves a ribbon of light</div></div>'+
-      '<div class="group"><h3><span>'+icon('spark')+'Autocomplete &amp; Next-Line Ideas</span></h3><label class="pref">Suggestion Trigger<select data-pref="acMode">'+[['auto','Auto Inline (On Enter)'],['manual','Manual (Ctrl + Space)'],['off','Off']].map(([v,l])=>'<option value="'+v+'" '+(prefs.acMode===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label><div class="codeBox"><span>Ctrl + Space → Open Suggestions</span><span>Tab → Insert</span></div><p>Suggestions Rank Using Your Active Song Lyrics, Track KB, Artist KB, Wiki Notes, and Rhyme Scheme.</p></div></div>';
+      '<div class="group"><h3><span>'+icon('spark')+'Autocomplete &amp; Next-Line Ideas</span></h3><label class="pref">Suggestion Trigger<select data-pref="acMode">'+[['auto','Auto Inline (On Enter)'],['manual','Manual (Ctrl + Space)'],['off','Off']].map(([v,l])=>'<option value="'+v+'" '+(prefs.acMode===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+toggle('modelOnEnter','Send Context to Active Model on Enter')+'<div class="codeBox"><span>Ctrl + Space → Draft Continuation</span><span>Tab → Insert</span></div><p>Suggestions Rank Using Your Active Song Lyrics, Track KB, Artist KB, Wiki Notes, and Rhyme Scheme.</p></div></div>';
   }else if(settingsTab==='rehearsal'){
     body='<div class="settingsTwo"><div class="group"><h3><span>'+icon('clock')+'Pre-Roll Countdown</span></h3><div class="pref"><span>Default Countdown</span><div class="countStrip">'+[0,3,4,5,8].map(n=>'<button data-count="'+n+'" class="'+(prefs.countIn===n?'active':'')+'">'+(n?n+'s':'Off')+'</button>').join('')+'</div></div>'+slider('prompt','Prompter Lyric Size (px)',20,48,1)+toggle('follow','Auto-Follow Active Line')+toggle('wordHighlight','Word-Level Timing Highlight')+'</div>'+
       '<div class="group"><h3><span>'+icon('wave')+'Audio Timing &amp; Waveform</span></h3>'+slider('latency','Device Latency Offset (ms)',-150,150,5)+toggle('preview','Show Sample Waveform Preview')+'<p>Click “Cue Current Line” in Rehearse While Audio Plays to Stamp Exact Timing Anchors.</p></div></div>';
@@ -1256,7 +1304,7 @@ function insertWord(word){
   const pre=a&&!/[\s\n]/.test(v[a-1])&&a===b?(isPhrase?'\n':' '):'';
   ed.value=v.slice(0,a)+pre+word+v.slice(b);
   ed.selectionStart=ed.selectionEnd=a+pre.length+word.length;
-  curSong().lyrics[section]=ed.value;saveProjects();acOpen=false;renderAc();ed.focus();scheduleAnalyze();
+  curSong().lyrics[section]=ed.value;saveProjects();clearDraft();ed.focus();scheduleAnalyze();
 }
 function downloadFile(name,content,type='text/plain'){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
@@ -1319,6 +1367,7 @@ async function toggleRecord(){
 }
 
 function render(){
+  if(completion)clearDraft();
   app.className=(folded?'folded':'')+(focus?' focus':'');app.dataset.page=page;applyPrefs();
   const body=page==='write'?songView()+mapPanel():page==='explore'?mapPanel()+'<article class="panel details"></article>':page==='rehearse'?rehearseView():page==='album'?albumView():page==='vault'?vaultView():page==='intel'?intelView():settingsView();
   app.innerHTML=topBar()+sideBar()+'<div class="workspace">'+body+'</div>'+deck();
@@ -1337,17 +1386,36 @@ function render(){
     $('h1').oninput=()=>{curSong().title=$('h1').textContent;saveProjects();const ab=$('.songList button.active .clip');if(ab)ab.textContent=curSong().title};
     $('#editSection').onclick=()=>{$('#partName').value=curSong().sections[section];$('#newPart').returnValue='rename';$('#newPart').dataset.rename='1';$('#newPart').showModal();$('#partName').select()};
     $('#openTrackKb').onclick=()=>{kbTab='track';navigate('vault')};
-    $('#acToggle').onclick=()=>{const c=wordUnderCaret(ed);acOpen=!acOpen;if(acOpen)runLookup(c.word,c);else renderAc()};
+    $('#acToggle').onclick=()=>{
+      if(currentDraft()&&completion.status!=='error'){clearDraft();ed.focus();return}
+      ed.focus();
+      requestModelNextLines(ed);
+    };
     $('#find').onclick=()=>{const c=wordUnderCaret(ed);pivot(c.word);navigate('explore')};
-    if($('#acModelGen'))$('#acModelGen').onclick=requestModelNextLines;
-    ed.oninput=()=>{curSong().lyrics[section]=ed.value;saveProjects();scheduleAnalyze()};
+    $('#acToggle').disabled=prefs.acMode==='off';
+    ed.oninput=e=>{
+      clearDraft();
+      curSong().lyrics[section]=ed.value;
+      saveProjects();
+      scheduleAnalyze();
+      if(e.inputType==='insertLineBreak'&&prefs.acMode==='auto'&&
+        (prefs.modelOnEnter||!activeEndpoint()?.modelName))requestModelNextLines(ed);
+    };
+    ed.onscroll=()=>{if(completion?.status==='ready')renderAc()};
+    const discardStale=()=>{if(completion&&!currentDraft())clearDraft()};
+    ed.onselect=ed.onkeyup=ed.onclick=discardStale;
     ed.onkeydown=e=>{
-      if((e.ctrlKey||e.metaKey)&&e.code==='Space'){e.preventDefault();const c=wordUnderCaret(ed);acOpen=true;runLookup(c.word,c)}
-      else if(e.key==='Enter'&&prefs.acMode==='auto'&&!acOpen){setTimeout(()=>{const c=wordUnderCaret(ed);if(c.isNewLine){acOpen=true;runLookup(c.word,c)}},25)}
-      else if(acOpen&&e.key==='Escape'){e.preventDefault();acOpen=false;renderAc()}
-      else if(acOpen&&e.key==='ArrowDown'){e.preventDefault();acIndex=(acIndex+1)%Math.max(1,acItems.length);all('[data-ac]').forEach((b,i)=>b.classList.toggle('active',i===acIndex))}
-      else if(acOpen&&e.key==='ArrowUp'){e.preventDefault();acIndex=(acIndex-1+acItems.length)%Math.max(1,acItems.length);all('[data-ac]').forEach((b,i)=>b.classList.toggle('active',i===acIndex))}
-      else if(acOpen&&e.key==='Tab'&&acItems[acIndex]){e.preventDefault();insertWord(acItems[acIndex].insert||acItems[acIndex].word)}
+      if(e.isComposing)return;
+      if((e.ctrlKey||e.metaKey)&&e.code==='Space'&&prefs.acMode!=='off'){
+        e.preventDefault();
+        requestModelNextLines(ed);
+      }else if(e.key==='Escape'&&currentDraft()){
+        e.preventDefault();
+        clearDraft();
+      }else if(e.key==='Tab'&&!e.shiftKey&&currentDraft()&&completion.status==='ready'){
+        e.preventDefault();
+        acceptDraft();
+      }
     };
   }
   if(page==='explore')$('.search').onsubmit=e=>{e.preventDefault();pivot($('#lookup').value)};

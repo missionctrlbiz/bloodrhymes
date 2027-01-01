@@ -18,9 +18,9 @@
 
 ---
 
-**[Open BloodRhymes in Your Browser](https://missionctrlbiz.github.io/bloodrhymes/)**
+**[BloodRhymes Lyric Studio](https://bloodrhymes.pages.dev/)**
 
-The hosted studio runs rhyme and dictionary lookups in your browser. GitHub Pages serves the static app and its data files. For the optional server-side model proxy, run the downloadable web package locally. A direct model endpoint used from the hosted app must allow browser requests from the Pages origin.
+The hosted studio runs rhyme and dictionary lookups in your browser. Cloudflare Pages serves the static app and its data files. For the optional server-side model proxy, run the downloadable web package locally. A direct model endpoint used from the hosted app must allow browser requests from the Pages origin.
 
 ## Why BloodRhymes Exists
 
@@ -28,7 +28,7 @@ Most songwriting tools either lock artists into noisy web apps that send every d
 
 - **Zero accounts. Zero cloud lock-in. Zero telemetry.**
 - **Runs 100% offline** with **CMUdict (135,166 entries)** + **Princeton WordNet 3.1** indexed locally inside your browser or desktop app.
-- **No fake Mad-Libs autocomplete.** Offline suggestions come strictly from real Blood phonetic matches, WordNet imagery, your **Artist KB**, **Track KB**, **Wiki Context**, and **Saved Words**.
+- **Inline lyric drafts.** With a model configured, use Autocomplete or Ctrl+Space to preview a multi-line continuation. Tab accepts it and Escape dismisses it. Enable model requests on Enter in Writing & Autocomplete. Offline rhyme and dictionary tools are available in Explore.
 - **Bring Your Own OpenAI-Compatible Model** (Ollama, LiteLLM, vLLM, OpenAI, etc.) with a live **Outbound Privacy Gate** showing the exact JSON payload before anything leaves your device.
 
 > **Open to Developers & Contributors** — BloodRhymes is an open MIT flagship built to showcase real-world systems + creative tooling in **Blood**. PRs, compiler feedback, phonetic corpus extensions, mobile ports, and MCP integrations are all welcome.
