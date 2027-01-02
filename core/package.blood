@@ -1,6 +1,10 @@
+// Exports the C-ABI / WebAssembly phonetic engine symbols consumed by the web studio
+// (build/bloodrhymes.wasm) and the Windows WPF host (Phonetics.dll). All exported
+// functions operate purely on caller-owned byte buffers with no host I/O or network calls.
 Package {
     name: "bloodrhymes"
     version: "0.10.0"
+    toolchain: "0.0.27"
     entry: "bloodrhymes.phonetics.main"
     ffi: Ffi { symbols: ["query", "open_index", "open_studio", "replace_studio", "lookup_index", "close_index"] }
 }

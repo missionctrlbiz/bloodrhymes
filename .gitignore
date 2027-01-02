@@ -3,6 +3,7 @@
 !.env.example
 *.bak*
 *.log
+.blood/
 node_modules/
 dist/
 build/
