@@ -20,7 +20,7 @@ We aim to acknowledge reports within 72 hours and coordinate a fix before public
 
 - **Offline-first core:** Phonetic analysis, rhyme lookup, syllable counting, and dictionary exploration run locally via Blood compiled to WebAssembly (`build/bloodrhymes.wasm`) or a native Windows library (`Phonetics.dll`).
 - **No telemetry or cloud lock-in:** No user accounts, tracking, or background uploads.
-- **Outbound Privacy Gate:** Connecting an external OpenAI-compatible model is opt-in, and the studio previews the exact outbound JSON context before any request leaves the device.
+- **Outbound Privacy Gate:** Connecting an external OpenAI-compatible model is opt-in; nothing leaves your device unless a model is configured. The **Intel & Voice** panel shows an illustrative preview of the outbound JSON context (anchored at the end of the current section), and cursor-anchored context is sent when you request a draft — or automatically on Enter if that preference is enabled in **Writing & Autocomplete**.
 - **CI supply chain:** All GitHub Actions in `.github/workflows/ci.yml` are pinned to full 40-character commit SHAs and run with minimal `contents: read` permissions (except the dedicated `deploy-pages` job on `main`).
 
 ## Native & FFI Boundary
