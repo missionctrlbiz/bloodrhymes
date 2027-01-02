@@ -1,6 +1,10 @@
+// Experimental native Blood desktop UI exploration.
+// FFI and callback grants are scoped strictly to reviewed first-party Blood toolchain
+// UI packages (`source: .Blood`: `ui` and `ui.app`) required for OS windowing and live relayout.
 Package {
     name: "studio"
     version: "0.1.0"
+    toolchain: "0.0.27"
     entry: "studio.main"
     grants: [
 
